@@ -1474,6 +1474,7 @@ impl Asic for BM1370 {
     /// assert_eq!(hcn.cmd[5..10], [0x10, 0x00, 0x01, 0x1c, 0xf2]); // 72946
     /// assert_eq!(bm1370.set_version_rolling_next(0x1fff_e000, 91, 2), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0xa4, 0x90, 0x00, 0xff, 0xff, 0x1c], delay_ms: 1}));
     /// assert_eq!(bm1370.set_version_rolling_next(0x1fff_e000, 91, 2), None);
+    /// assert_eq!(bm1370.registers.get(&0xa4), Some(&0x8000_ffff)); // bit 28 is not stored
     ///
     /// let mut bm1370 = BM1370::new_with_board(BoardConfig::S21_XP);
     /// assert_eq!(bm1370.set_version_rolling_next(0x1fff_e000, 91, 2), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x10, 0x00, 0x00, 0x1a, 0x44, 0x17], delay_ms: 1})); // S21XP
@@ -1497,8 +1498,9 @@ impl Asic for BM1370 {
                         .enable()
                         .set_mask(mask)
                         .val();
+                    // the chip does not store bit 28
                     self.registers
-                        .insert(MidstateCalc::ADDR, vers_roll)
+                        .insert(MidstateCalc::ADDR, vers_roll & !(1 << 28))
                         .unwrap();
                     Some(CmdDelay {
                         cmd: Command::write_reg(MidstateCalc::ADDR, vers_roll, Destination::All),

@@ -17,21 +17,26 @@ impl MidstateCalc {
 
     /// ## Handle the enabled field.
     ///
-    /// Get and set the enabled state.
+    /// Get and set the enabled state. Bit 31 (`MID_AUTO_GEN`) alone switches the nonce responses
+    /// to 11 bytes with the version bits. `enable()` also sets bit 28, which the BM1366 stores and
+    /// the BM1368, BM1370 and BM1372 do not (they read `0x9000_FFFF` back as `0x8000_FFFF`), so
+    /// `enabled()` reads bit 31 only.
     ///
     /// ### Example
     ///
     /// ```
-    /// use bm13xx_asic::register::MidstateCalc;
+    /// use bm13xx_asic::register::{MidstateCalc, Register};
     ///
     /// let mut vers_roll = MidstateCalc(0x0000_FFFF);
     /// assert!(!vers_roll.enabled());
     /// assert!(vers_roll.enable().enabled());
+    /// assert_eq!(vers_roll.val(), 0x9000_FFFF);
+    /// assert!(MidstateCalc(0x8000_FFFF).enabled());
     /// assert!(!vers_roll.disable().enabled());
+    /// assert_eq!(vers_roll.val(), 0x0000_FFFF);
     /// ```
     pub const fn enabled(&self) -> bool {
-        ((self.0 >> Self::EN_OFFSET) & Self::EN_MASK == Self::EN_MASK)
-            && ((self.0 >> Self::EN2_OFFSET) & Self::EN_MASK == Self::EN_MASK)
+        (self.0 >> Self::EN_OFFSET) & Self::EN_MASK == Self::EN_MASK
     }
     pub fn enable(&mut self) -> &mut Self {
         self.0 |= Self::EN_MASK << Self::EN_OFFSET;

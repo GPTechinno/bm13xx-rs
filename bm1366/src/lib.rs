@@ -1379,6 +1379,7 @@ impl Asic for BM1366 {
     /// bm1366.set_hash_freq(HertzU64::MHz(485)); // S19 XP
     /// assert_eq!(bm1366.set_version_rolling_next(0x1fff_e000, 110, 2), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x10, 0x00, 0x00, 0x15, 0x1c, 0x02], delay_ms: 1}));
     /// assert_eq!(bm1366.set_version_rolling_next(0x1fff_e000, 110, 2), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0xa4, 0x90, 0x00, 0xff, 0xff, 0x1c], delay_ms: 1}));
+    /// assert_eq!(bm1366.registers.get(&0xa4), Some(&0x9000_ffff));
     /// assert_eq!(bm1366.set_version_rolling_next(0x1fff_e000, 110, 2), None);
     ///
     /// let mut bm1366 = BM1366::default();
