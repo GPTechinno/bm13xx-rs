@@ -19,8 +19,14 @@ pub const BM1370_DOMAIN_CNT: usize = 4;
 pub const BM1370_PLL_CNT: usize = 4;
 pub const BM1370_PLL_ID_HASH: usize = 0; // PLL0 is used for Hashing
 pub const BM1370_PLL_OUT_HASH: usize = 0; // specifically PLL0_OUT0 is used for Hashing
-pub const BM1370_PLL_ID_UART: usize = 3; // PLL3 can be used for UART Baudrate
-pub const BM1370_PLL_OUT_UART: usize = 4; // specifically PLL3_OUT4 can be used for UART Baudrate
+pub const BM1370_PLL_ID_UART: usize = 1; // PLL1's VCO gives the UART clock above 3.125 Mbaud
+#[deprecated(note = "the UART clock is PLL1's VCO divided by `USRC_DIV + 1`, not a PLL output")]
+pub const BM1370_PLL_OUT_UART: usize = 4;
+/// PLL1's feedback divider for the UART clock: a 2400 MHz VCO.
+const UART_PLL_FB_DIV: u16 = 0x60;
+/// `USRC_DIV` of `FastUARTConfigurationV2` (bits 25:20): the UART clock is PLL1's VCO divided by
+/// `USRC_DIV + 1`, 400 MHz.
+const UART_USRC_DIV: u8 = 5;
 /// First `SequenceStep::HashFreq` step of the writes done once before the first ramp.
 const PREPARE_STEP: usize = 10;
 
@@ -734,6 +740,10 @@ impl Asic for BM1370 {
 
     /// ## Send Baudrate command list
     ///
+    /// Up to 3.125 Mbaud the UART clock is the 25 MHz input clock: `25 MHz / (8 × (BT8D + 1))`.
+    /// Above, PLL1 runs at a 2400 MHz VCO and the UART clock is that VCO divided by 6:
+    /// `400 MHz / (8 × (BT8D + 1))`, 6.25 Mbaud at `BT8D` 7, 12.5 Mbaud at 3.
+    ///
     /// ### Example
     /// ```
     /// use bm1370::{BoardConfig, BM1370, BM1370_PLL_ID_UART};
@@ -794,6 +804,29 @@ impl Asic for BM1370 {
     /// assert_eq!(bm1370.set_baudrate_next(3_125_000, 13, 5, 2), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x58, 0x00, 0x01, 0x11, 0x11, 0x0d], delay_ms: 0}));
     /// assert_eq!(bm1370.set_baudrate_next(3_125_000, 13, 5, 2), Some(CmdDelay{cmd: [0x55, 0xaa, 0x41, 0x09, 0x80, 0x58, 0x00, 0x01, 0xf1, 0x11, 0x14], delay_ms: 0}));
     /// assert_eq!(bm1370.set_baudrate_next(3_125_000, 13, 5, 2), Some(CmdDelay{cmd: [0x55, 0xaa, 0x41, 0x09, 0x76, 0x58, 0x00, 0x01, 0xf1, 0x11, 0x01], delay_ms: 0}));
+    ///
+    /// // 6.25 Mbaud: PLL1, then the UART clock from its VCO; ROSC_PAD_DIS keeps its value
+    /// let mut bm1370 = BM1370::default();
+    /// let mut steps = Vec::new();
+    /// while let Some(step) = bm1370.set_baudrate_next(6_250_000, 12, 9, 2) {
+    ///     steps.push(step);
+    /// }
+    /// let pll1 = &steps[steps.len() - 2];
+    /// assert_eq!(pll1.cmd[5..10], [PLL1Parameter::ADDR, 0x50, 0x60, 0x01, 0x11]);
+    /// assert_eq!(pll1.delay_ms, 10);
+    /// let uart = &steps[steps.len() - 1];
+    /// assert_eq!(uart.cmd[5..10], [FastUARTConfigurationV2::ADDR, 0x84, 0x50, 0x07, 0x00]);
+    /// assert!(steps.iter().all(|s| s.cmd[5] != RoscPadDisable::ADDR || s.cmd[6..10] == [0x5a, 0xa5, 0x5a, 0xa5]));
+    /// assert_eq!(bm1370.registers.get(&RoscPadDisable::ADDR).unwrap(), &0x5aa5_5aa5);
+    /// assert_eq!(bm1370.registers.get(&PLL1Parameter::ADDR).unwrap(), &0xd060_0111); // locked
+    ///
+    /// // 12.5 Mbaud
+    /// let mut bm1370 = BM1370::default();
+    /// let mut last = None;
+    /// while let Some(step) = bm1370.set_baudrate_next(12_500_000, 12, 9, 2) {
+    ///     last = Some(step);
+    /// }
+    /// assert_eq!(last.unwrap().cmd[5..10], [FastUARTConfigurationV2::ADDR, 0x84, 0x50, 0x03, 0x00]);
     /// ```
     fn set_baudrate_next(
         &mut self,
@@ -809,7 +842,6 @@ impl Asic for BM1370 {
         let sub_seq5_start = sub_seq4_start + chain_domain_cnt;
         let sub_seq6_start = sub_seq5_start + 1;
         let end = sub_seq6_start + 1;
-        let pll3_div4 = 6;
         match self.seq_step {
             SequenceStep::Baudrate(step) => {
                 if (sub_seq1_start..sub_seq2_start).contains(&step) {
@@ -926,75 +958,62 @@ impl Asic for BM1370 {
                         })
                     } else {
                         self.seq_step = SequenceStep::Baudrate(sub_seq6_start);
-                        // TODO: 0x68 is RoscPadDisable on the BM1370; above 3.125 Mbaud the UART
-                        // clock comes from PLL1 (0x60).
+                        // PLL1 at a 2400 MHz VCO, LOCKED written clear
                         self.plls[BM1370_PLL_ID_UART]
-                            // .set_parameter(0xC070_0111)
-                            .lock()
                             .enable()
-                            .set_fb_div(112)
+                            .lock()
+                            .set_vco_high_freq()
+                            .set_fb_div(UART_PLL_FB_DIV)
                             .set_ref_div(1)
                             .set_post1_div(1)
-                            .set_post2_div(1)
-                            .set_out_div(BM1370_PLL_OUT_UART, pll3_div4);
-                        let pll3_param = self.plls[BM1370_PLL_ID_UART].parameter();
+                            .set_post2_div(1);
+                        let pll1 = self.plls[BM1370_PLL_ID_UART];
                         self.registers
-                            .insert(PLL3Parameter::ADDR, pll3_param)
+                            .insert(PLL1Parameter::ADDR, pll1.parameter())
                             .unwrap();
                         Some(CmdDelay {
                             cmd: Command::write_reg(
-                                PLL3Parameter::ADDR,
-                                pll3_param,
+                                PLL1Parameter::ADDR,
+                                pll1.parameter_to_write(),
                                 Destination::All,
                             ),
-                            delay_ms: 0,
+                            delay_ms: 10,
                         })
                     }
                 } else if step == sub_seq6_start {
                     self.seq_step = SequenceStep::Baudrate(end);
-                    if baudrate <= self.input_clock_freq.to_raw() as u32 / 8 {
-                        // should not be reached for 2 reasons:
-                        // - in step above we jump directly to end
-                        // - after setting the chip's FastUartConfiguration with bclk_sel(BaudrateClockSelectV2::Clki) in previous step
-                        //   the chip's baudrate should immediatly adapt and thus this new step with old baudrate from control side
-                        //   will be ignored by the chip.
-                        let pll3_param =
-                            self.plls[BM1370_PLL_ID_UART].disable().unlock().parameter();
-                        self.registers
-                            .insert(PLL3Parameter::ADDR, pll3_param)
-                            .unwrap();
-                        Some(CmdDelay {
-                            cmd: Command::write_reg(
-                                PLL3Parameter::ADDR,
-                                pll3_param,
-                                Destination::All,
-                            ),
-                            delay_ms: 0,
-                        })
-                    } else {
-                        let fbase = self.plls[BM1370_PLL_ID_UART]
-                            .frequency(self.input_clock_freq, BM1370_PLL_OUT_UART)
-                            .to_raw();
-                        let bt8d = (fbase as u32 / (2 * baudrate)) - 1;
-                        let fast_uart_cfg = FastUARTConfigurationV2(
-                            *self.registers.get(&FastUARTConfigurationV2::ADDR).unwrap(),
-                        )
-                        .set_pll1_div4(pll3_div4) // TODO: not sure yet where the pll3_div4 really fit into FastUartConfiguration
-                        .set_bclk_sel(BaudrateClockSelectV2::Pll1) // TODO: it should be Pll3, but not sure about the BCLK_SEL field yet for it
-                        .set_bt8d(bt8d as u8)
-                        .val();
-                        self.registers
-                            .insert(FastUARTConfigurationV2::ADDR, fast_uart_cfg)
-                            .unwrap();
-                        Some(CmdDelay {
-                            cmd: Command::write_reg(
-                                FastUARTConfigurationV2::ADDR,
-                                fast_uart_cfg,
-                                Destination::All,
-                            ),
-                            delay_ms: 0,
-                        })
+                    // UART clock: PLL1's VCO divided by USRC_DIV + 1
+                    let fbase = (self.plls[BM1370_PLL_ID_UART]
+                        .vco_freq(self.input_clock_freq)
+                        .to_raw()
+                        / (UART_USRC_DIV as u64 + 1)) as u32;
+                    if baudrate > fbase / 8 {
+                        warn!("{} baud is above {} baud", baudrate, fbase / 8);
                     }
+                    let bt8d = (fbase / (8 * baudrate)).saturating_sub(1);
+                    // VCO_CLK_EN (bit 31) set, DSCLK_SEL (28:27) 0, BCLK_SEL (26) 1,
+                    // USRC_DIV (25:20) 5
+                    let fast_uart_cfg = FastUARTConfigurationV2(
+                        *self.registers.get(&FastUARTConfigurationV2::ADDR).unwrap(),
+                    )
+                    .set_b31()
+                    .clr_b28()
+                    .set_bclk_sel(BaudrateClockSelectV2::Pll1)
+                    .clr_b24()
+                    .set_pll1_div4(UART_USRC_DIV)
+                    .set_bt8d(bt8d as u8)
+                    .val();
+                    self.registers
+                        .insert(FastUARTConfigurationV2::ADDR, fast_uart_cfg)
+                        .unwrap();
+                    Some(CmdDelay {
+                        cmd: Command::write_reg(
+                            FastUARTConfigurationV2::ADDR,
+                            fast_uart_cfg,
+                            Destination::All,
+                        ),
+                        delay_ms: 200,
+                    })
                 } else if step == end {
                     self.seq_step = SequenceStep::None;
                     None
