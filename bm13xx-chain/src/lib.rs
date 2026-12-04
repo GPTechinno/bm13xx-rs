@@ -1392,10 +1392,11 @@ mod tests {
 
     #[tokio::test]
     async fn nonces_are_counted_per_chip() {
-        // nonce from chip address 0x80 (bits 24:17), version rolling on
-        let nonce: u32 = 0x80 << 17;
+        // nonce from chip address 0x80 (bits 24:17 of bytes 2-5 read most significant byte
+        // first), version rolling on
+        let fields: u32 = 0x80 << 17;
         let mut frame = [0xAA, 0x55, 0, 0, 0, 0, 0x00, 0x00, 0x00, 0x00, 0x80];
-        frame[2..6].copy_from_slice(&nonce.to_le_bytes());
+        frame[2..6].copy_from_slice(&fields.to_be_bytes());
         frame[10] = (0x80..0xA0)
             .find(|&b| {
                 frame[10] = b;

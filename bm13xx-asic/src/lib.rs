@@ -99,6 +99,10 @@ pub trait Asic {
     /// Index in the chain of the chip that found `nonce`, received with or without version
     /// rolling, in a chain of `chain_asic_num` chips `asic_addr_interval` apart. `None` when the
     /// nonce does not tell.
+    ///
+    /// `nonce` is the header nonce, as `JobResponse::nonce` and `JobVersionResponse::nonce` give
+    /// it (response bytes 2–5, least significant byte first). The chip's fields are in the same
+    /// bytes read most significant byte first, `nonce.swap_bytes()`.
     fn nonce_chip_index(
         &self,
         _nonce: u32,

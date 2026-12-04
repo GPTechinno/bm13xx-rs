@@ -1229,8 +1229,9 @@ impl Asic for BM1368 {
     /// ## Index of the chip that found a nonce
     ///
     /// With version rolling, once the nonce range is split between the chips
-    /// (`split_nonce_between_chips_next()`), chip `i` of `n` covers the nonces whose bits 24:9 are
-    /// from `⌈i × 0x10000 / n⌉` on. Without version rolling, `None`.
+    /// (`split_nonce_between_chips_next()`), chip `i` of `n` covers the nonces whose bits 24:9,
+    /// read most significant byte first (`nonce.swap_bytes()`), are from `⌈i × 0x10000 / n⌉` on.
+    /// Without version rolling, `None`.
     ///
     /// ### Example
     /// ```
@@ -1238,11 +1239,14 @@ impl Asic for BM1368 {
     /// use bm13xx_asic::Asic;
     ///
     /// let bm1368 = BM1368::default();
-    /// assert_eq!(bm1368.nonce_chip_index(0xfe00_01ff, true, 65, 2), Some(0));
-    /// assert_eq!(bm1368.nonce_chip_index(0xfe07_e1ff, true, 65, 2), Some(0));
-    /// assert_eq!(bm1368.nonce_chip_index(0xfe07_e3ff, true, 65, 2), Some(1));
-    /// assert_eq!(bm1368.nonce_chip_index(0xfe0f_c3ff, true, 65, 2), Some(2));
-    /// assert_eq!(bm1368.nonce_chip_index(0xfe0f_c3ff, false, 65, 2), None);
+    /// // response bytes 2-5: fe 07 e3 ff, offset 0x03f1, chip 1 of 65
+    /// assert_eq!(bm1368.nonce_chip_index(0xffe3_07fe, true, 65, 2), Some(1));
+    /// assert_eq!(bm1368.nonce_chip_index(0xfe00_01ffu32.swap_bytes(), true, 65, 2), Some(0));
+    /// assert_eq!(bm1368.nonce_chip_index(0xfe07_e1ffu32.swap_bytes(), true, 65, 2), Some(0));
+    /// assert_eq!(bm1368.nonce_chip_index(0xfe07_e3ffu32.swap_bytes(), true, 65, 2), Some(1));
+    /// assert_eq!(bm1368.nonce_chip_index(0xfe0f_c3ffu32.swap_bytes(), true, 65, 2), Some(2));
+    /// assert_eq!(bm1368.nonce_chip_index(0x01ff_ffffu32.swap_bytes(), true, 65, 2), Some(64));
+    /// assert_eq!(bm1368.nonce_chip_index(0xfe0f_c3ffu32.swap_bytes(), false, 65, 2), None);
     /// ```
     fn nonce_chip_index(
         &self,
@@ -1254,7 +1258,7 @@ impl Asic for BM1368 {
         if !version_rolling {
             return None;
         }
-        Some((((nonce >> 9) & 0xffff) as usize * chain_asic_num) >> 16)
+        Some((((nonce.swap_bytes() >> 9) & 0xffff) as usize * chain_asic_num) >> 16)
     }
 
     /// ## Send Split Nonce Between Chips command list

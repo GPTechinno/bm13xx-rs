@@ -1316,7 +1316,8 @@ impl Asic for BM1366 {
 
     /// ## Index of the chip that found a nonce
     ///
-    /// The chip address is in nonce bits 24:17 with version rolling, 21:14 without.
+    /// The chip address is in bits 24:17 of the nonce read most significant byte first
+    /// (`nonce.swap_bytes()`) with version rolling, 21:14 without.
     ///
     /// ### Example
     /// ```
@@ -1324,9 +1325,13 @@ impl Asic for BM1366 {
     /// use bm13xx_asic::Asic;
     ///
     /// let bm1366 = BM1366::default();
-    /// assert_eq!(bm1366.nonce_chip_index(0x0004_0000, true, 110, 2), Some(1)); // address 2
-    /// assert_eq!(bm1366.nonce_chip_index(0x0000_8000, false, 110, 2), Some(1)); // address 2
-    /// assert_eq!(bm1366.nonce_chip_index(0x01fe_0000, true, 110, 2), None); // address 0xFE
+    /// // response bytes 2-5: 00 04 00 00, address 2
+    /// assert_eq!(bm1366.nonce_chip_index(0x0000_0400, true, 110, 2), Some(1));
+    /// assert_eq!(bm1366.nonce_chip_index(0x0004_0000u32.swap_bytes(), true, 110, 2), Some(1));
+    /// assert_eq!(bm1366.nonce_chip_index(0x0000_8000u32.swap_bytes(), false, 110, 2), Some(1)); // address 2
+    /// assert_eq!(bm1366.nonce_chip_index(0x01fe_0000u32.swap_bytes(), true, 110, 2), None); // address 0xFE
+    /// // core 72 (bits 31:25), address 0x50 (bits 24:18), counter bit 17 set
+    /// assert_eq!(bm1366.nonce_chip_index(0x90a3_0000u32.swap_bytes(), true, 110, 2), Some(40));
     /// ```
     fn nonce_chip_index(
         &self,
@@ -1336,7 +1341,7 @@ impl Asic for BM1366 {
         asic_addr_interval: usize,
     ) -> Option<usize> {
         let shift = if version_rolling { 17 } else { 14 };
-        let index = ((nonce >> shift) & 0xff) as usize / asic_addr_interval.max(1);
+        let index = ((nonce.swap_bytes() >> shift) & 0xff) as usize / asic_addr_interval.max(1);
         (index < chain_asic_num).then_some(index)
     }
 
