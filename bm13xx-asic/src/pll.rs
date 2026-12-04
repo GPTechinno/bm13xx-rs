@@ -57,6 +57,24 @@ impl Pll {
             | ((self.post1_div as u32) << Self::POSTDIV1_OFFSET)
             | ((self.post2_div as u32) << Self::POSTDIV2_OFFSET)
     }
+    /// ## The PLL Parameter to write.
+    ///
+    /// `parameter()` with `LOCKED` (bit 31) clear: `LOCKED` is a status bit, which the chip sets
+    /// once the PLL has locked.
+    ///
+    /// ### Example
+    /// ```
+    /// use bm13xx_asic::pll::Pll;
+    ///
+    /// let mut pll = Pll::default();
+    /// pll.set_parameter(0xC054_0165);
+    /// assert_eq!(pll.parameter_to_write(), 0x4054_0165);
+    /// assert_eq!(pll.parameter(), 0xC054_0165);
+    /// ```
+    pub const fn parameter_to_write(&self) -> u32 {
+        self.parameter() & !(Self::LOCKED_MASK << Self::LOCKED_OFFSET)
+    }
+
     pub fn set_parameter(&mut self, parameter: u32) -> &mut Self {
         self.locked = (parameter >> Self::LOCKED_OFFSET) & Self::LOCKED_MASK != 0;
         self.enabled = (parameter >> Self::PLLEN_OFFSET) & Self::PLLEN_MASK != 0;
@@ -163,6 +181,8 @@ impl Pll {
 
     /// ## Get the PLL VCO Frequency.
     ///
+    /// The frequency the dividers set while the PLL is enabled, locked or not yet.
+    ///
     /// ### Example
     /// ```
     /// use fugit::HertzU64;
@@ -171,11 +191,13 @@ impl Pll {
     /// let mut pll = Pll::default();
     /// pll.set_parameter(0xC060_0161); // BM1397 PLL0 default value
     /// assert_eq!(pll.vco_freq(HertzU64::MHz(25)), HertzU64::MHz(2400));
+    /// pll.set_parameter(0x4060_0161); // not locked yet
+    /// assert_eq!(pll.vco_freq(HertzU64::MHz(25)), HertzU64::MHz(2400));
     /// pll.set_parameter(0x0064_0111); // BM1397 PLL1 default value
     /// assert_eq!(pll.vco_freq(HertzU64::MHz(25)), HertzU64::MHz(0));
     /// ```
     pub fn vco_freq(&self, in_clk_freq: HertzU64) -> HertzU64 {
-        if self.enabled && self.locked {
+        if self.enabled {
             in_clk_freq * (self.fb_div as u32) / (self.ref_div as u32)
         } else {
             HertzU64::MHz(0)

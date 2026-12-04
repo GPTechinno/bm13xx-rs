@@ -826,7 +826,7 @@ impl Asic for BM1372 {
     /// }
     /// assert_eq!(steps, 71);
     /// assert_eq!(bm1372.hash_freq(), HertzU64::MHz(490));
-    /// assert_eq!(last[6..10], bm1372.plls[BM1372_PLL_ID_HASH].parameter().to_be_bytes());
+    /// assert_eq!(last[6..10], bm1372.plls[BM1372_PLL_ID_HASH].parameter_to_write().to_be_bytes());
     /// ```
     fn set_hash_freq_next(&mut self, target_freq: HertzU64) -> Option<CmdDelay> {
         match self.seq_step {
@@ -855,7 +855,11 @@ impl Asic for BM1372 {
                     .insert(PLL0Parameter::ADDR, pll0_param)
                     .unwrap();
                 Some(CmdDelay {
-                    cmd: Command::write_reg(PLL0Parameter::ADDR, pll0_param, Destination::All),
+                    cmd: Command::write_reg(
+                        PLL0Parameter::ADDR,
+                        self.plls[BM1372_PLL_ID_HASH].parameter_to_write(),
+                        Destination::All,
+                    ),
                     delay_ms: 400,
                 })
             }
@@ -884,7 +888,7 @@ impl Asic for BM1372 {
     /// assert_eq!(step.cmd[2..6], [0x41, 0x09, 0x04, PLL0Parameter::ADDR]);
     /// let mut at_75_mhz = BM1372::default();
     /// at_75_mhz.set_hash_freq(HertzU64::MHz(75));
-    /// assert_eq!(step.cmd[6..10], at_75_mhz.plls[BM1372_PLL_ID_HASH].parameter().to_be_bytes());
+    /// assert_eq!(step.cmd[6..10], at_75_mhz.plls[BM1372_PLL_ID_HASH].parameter_to_write().to_be_bytes());
     /// assert_eq!(bm1372.set_chip_hash_freq_next(Destination::Chip(4), HertzU64::MHz(75)), None);
     /// assert_eq!(bm1372.hash_freq(), HertzU64::MHz(50));
     /// ```
@@ -899,7 +903,7 @@ impl Asic for BM1372 {
                 let mut pll = self.plls[BM1372_PLL_ID_HASH];
                 pll.set_frequency(self.input_clock_freq, BM1372_PLL_OUT_HASH, freq, false);
                 Some(CmdDelay {
-                    cmd: Command::write_reg(PLL0Parameter::ADDR, pll.parameter(), dest),
+                    cmd: Command::write_reg(PLL0Parameter::ADDR, pll.parameter_to_write(), dest),
                     delay_ms: 0,
                 })
             }

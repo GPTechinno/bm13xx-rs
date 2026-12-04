@@ -1222,12 +1222,12 @@ impl Asic for BM1370 {
     /// assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0xb9, 0x00, 0x00, 0x44, 0x80, 0x0d], delay_ms: 20}));
     /// assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x3c, 0x80, 0x00, 0x8d, 0xee, 0x1b], delay_ms: 10}));
     /// assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x70, 0x00, 0x00, 0x00, 0x00, 24], delay_ms: 2}));
-    /// assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x08, 0xc0, 0xb4, 0x02, 0x74, 29], delay_ms: 400}));
+    /// assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x08, 0x40, 0xb4, 0x02, 0x74, 0x18], delay_ms: 400}));
     // assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x08, 0x40, 0xa2, 0x02, 0x55, 0x30], delay_ms: 400})); // seen on S21XP, but equivalent
-    /// assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x08, 0xc0, 0xaf, 0x02, 0x64, 0x0d], delay_ms: 400}));
-    /// assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x08, 0xc0, 0xb0, 0x02, 0x73, 9], delay_ms: 400}));
+    /// assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x08, 0x40, 0xaf, 0x02, 0x64, 0x08], delay_ms: 400}));
+    /// assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x08, 0x40, 0xb0, 0x02, 0x73, 0x0c], delay_ms: 400}));
     // assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x08, 0x40, 0xa5, 0x02, 0x54, 0x09], delay_ms: 400})); // seen on S21XP, but equivalent
-    /// assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x08, 0xc0, 0xa8, 0x02, 0x63, 0x14], delay_ms: 400}));
+    /// assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x08, 0x40, 0xa8, 0x02, 0x63, 0x11], delay_ms: 400}));
     /// assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)), None);
     /// assert_eq!(bm1370.plls[BM1370_PLL_ID_HASH].parameter(), 0xc0a8_0263);
     /// // the last word sent is the target, even off the 6.25 MHz grid
@@ -1235,13 +1235,13 @@ impl Asic for BM1370 {
     /// while let Some(step) = bm1370.set_hash_freq_next(HertzU64::MHz(80)) {
     ///     last = step.cmd;
     /// }
-    /// assert_eq!(last[6..10], bm1370.plls[BM1370_PLL_ID_HASH].parameter().to_be_bytes());
+    /// assert_eq!(last[6..10], bm1370.plls[BM1370_PLL_ID_HASH].parameter_to_write().to_be_bytes());
     /// // and going down, without the writes done before the first ramp
     /// assert_eq!(bm1370.set_hash_freq_next(HertzU64::MHz(75)).unwrap().cmd[5], PLL0Divider::ADDR);
     /// while let Some(step) = bm1370.set_hash_freq_next(HertzU64::MHz(75)) {
     ///     last = step.cmd;
     /// }
-    /// assert_eq!(last[6..10], bm1370.plls[BM1370_PLL_ID_HASH].parameter().to_be_bytes());
+    /// assert_eq!(last[6..10], bm1370.plls[BM1370_PLL_ID_HASH].parameter_to_write().to_be_bytes());
     /// ```
     fn set_hash_freq_next(&mut self, target_freq: HertzU64) -> Option<CmdDelay> {
         match self.seq_step {
@@ -1314,7 +1314,11 @@ impl Asic for BM1370 {
                     .insert(PLL0Parameter::ADDR, pll0_param)
                     .unwrap();
                 Some(CmdDelay {
-                    cmd: Command::write_reg(PLL0Parameter::ADDR, pll0_param, Destination::All),
+                    cmd: Command::write_reg(
+                        PLL0Parameter::ADDR,
+                        self.plls[BM1370_PLL_ID_HASH].parameter_to_write(),
+                        Destination::All,
+                    ),
                     delay_ms: if freq > HertzU64::MHz(550) { 2700 } else { 400 },
                 })
             }
@@ -1350,7 +1354,7 @@ impl Asic for BM1370 {
     /// assert_eq!(step.cmd[2..6], [0x41, 0x09, 0x04, PLL0Parameter::ADDR]);
     /// let mut at_75_mhz = BM1370::default();
     /// at_75_mhz.set_hash_freq(HertzU64::MHz(75));
-    /// assert_eq!(step.cmd[6..10], at_75_mhz.plls[BM1370_PLL_ID_HASH].parameter().to_be_bytes());
+    /// assert_eq!(step.cmd[6..10], at_75_mhz.plls[BM1370_PLL_ID_HASH].parameter_to_write().to_be_bytes());
     /// assert_eq!(bm1370.set_chip_hash_freq_next(Destination::Chip(4), HertzU64::MHz(75)), None);
     /// assert_eq!(bm1370.hash_freq(), HertzU64::MHz(50));
     /// ```
@@ -1365,7 +1369,7 @@ impl Asic for BM1370 {
                 let mut pll = self.plls[BM1370_PLL_ID_HASH];
                 pll.set_frequency(self.input_clock_freq, BM1370_PLL_OUT_HASH, freq, false);
                 Some(CmdDelay {
-                    cmd: Command::write_reg(PLL0Parameter::ADDR, pll.parameter(), dest),
+                    cmd: Command::write_reg(PLL0Parameter::ADDR, pll.parameter_to_write(), dest),
                     delay_ms: 0,
                 })
             }
