@@ -111,6 +111,53 @@ const SENSOR_SAMPLES: usize = 64;
 /// Largest number of chips in a chain: a chip address is one byte.
 pub const MAX_ASIC_CNT: usize = 256;
 
+/// ## A chip's sensor reading
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum Sensor {
+    /// The die temperature, in °C.
+    DieTemp,
+    /// A supply voltage, in mV, on one of the chip's sense channels (0 to 3).
+    SupplyVoltage(u8),
+}
+
+/// ## A sensor reading of one asic, run one step at a time
+///
+/// [`Chain::sensor_step`] runs it a command or a register read at a time, so that the chain's other
+/// uses ([`Chain::poll_response`], [`Chain::send_job`]) go on between the steps instead of waiting
+/// for the whole reading (about 2.5 s for a BM1370's die temperature).
+///
+/// The chip model holds the reading's progress: run it to its end before another sensor reading,
+/// and run none of the chip model's other sequences (init, baud rate, frequency…) in between.
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct SensorRead {
+    asic_index: usize,
+    sensor: Sensor,
+    samples: Vec<u32, SENSOR_SAMPLES>,
+    answered: bool,
+}
+
+impl SensorRead {
+    /// A reading of `sensor` on the asic at `asic_index`.
+    pub fn new(asic_index: usize, sensor: Sensor) -> Self {
+        Self {
+            asic_index,
+            sensor,
+            samples: Vec::new(),
+            answered: true,
+        }
+    }
+
+    pub fn asic_index(&self) -> usize {
+        self.asic_index
+    }
+
+    pub fn sensor(&self) -> Sensor {
+        self.sensor
+    }
+}
+
 /// Hashes behind one count of a chip's hash counter (a nonce at difficulty 1, on average).
 pub const HASHES_PER_COUNT: u64 = 1 << 32;
 
@@ -486,34 +533,74 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
             .map(|v| v & 0x8000_0000 != 0))
     }
 
-    /// Run a sensor reading sequence for one asic, from `next` (`next(asic, dest)` gives the steps),
-    /// and collect the values read. `None` if the asic did not answer every read.
-    async fn read_sensor(
+    /// ## Run the next step of a sensor reading
+    ///
+    /// Sends one command, or reads one register, with the delay that follows it. Returns `None`
+    /// while the reading goes on, then `Some` of its value once it is over: `Some(None)` if the asic
+    /// has no such reading or did not answer every read. Responses received while waiting for a
+    /// register, nonces included, are kept for [`Chain::poll_response`].
+    ///
+    /// ### Example
+    /// ```ignore
+    /// let mut read = SensorRead::new(0, Sensor::DieTemp);
+    /// let celsius = loop {
+    ///     if let Some(value) = chain.sensor_step(&mut read).await? {
+    ///         break value;
+    ///     }
+    ///     // the chain's other work: send the jobs, read the nonces
+    ///     while let Some(resp) = chain.poll_response().await? { /* … */ }
+    /// };
+    /// ```
+    pub async fn sensor_step(
         &mut self,
-        asic_index: usize,
-        mut next: impl FnMut(&mut A, Destination) -> Option<SensorStep>,
-    ) -> Result<Option<Vec<u32, SENSOR_SAMPLES>>, U::Error, OB::Error, OR::Error> {
-        let chip_addr = (asic_index * self.asic_addr_interval) as u8;
+        read: &mut SensorRead,
+    ) -> Result<Option<Option<f32>>, U::Error, OB::Error, OR::Error> {
+        let chip_addr = (read.asic_index * self.asic_addr_interval) as u8;
         let dest = Destination::Chip(chip_addr);
-        let mut samples = Vec::<u32, SENSOR_SAMPLES>::new();
-        let mut answered = true;
-        while let Some(step) = next(&mut self.asic, dest) {
-            match step {
-                SensorStep::Write(cmd) => self.send(cmd).await?,
-                SensorStep::Read { reg_addr, delay_ms } => {
-                    let cmd = Command::read_reg(reg_addr, dest);
-                    self.uart.write_all(&cmd).await.map_err(Error::Io)?;
-                    self.delay.delay_ms(delay_ms).await;
-                    match self.wait_register(chip_addr, reg_addr).await? {
-                        Some(value) => {
-                            let _ = samples.push(value);
-                        }
-                        None => answered = false,
+        let step = match read.sensor {
+            Sensor::DieTemp => self.asic.die_temp_next(dest),
+            Sensor::SupplyVoltage(channel) => self.asic.supply_voltage_next(dest, channel),
+        };
+        match step {
+            Some(SensorStep::Write(cmd)) => self.send(cmd).await?,
+            Some(SensorStep::Read { reg_addr, delay_ms }) => {
+                let cmd = Command::read_reg(reg_addr, dest);
+                self.uart.write_all(&cmd).await.map_err(Error::Io)?;
+                self.delay.delay_ms(delay_ms).await;
+                match self.wait_register(chip_addr, reg_addr).await? {
+                    Some(value) => {
+                        let _ = read.samples.push(value);
                     }
+                    None => read.answered = false,
                 }
             }
+            None => {
+                let value = if read.answered {
+                    match read.sensor {
+                        Sensor::DieTemp => self.asic.die_temp_celsius(&read.samples),
+                        Sensor::SupplyVoltage(channel) => {
+                            self.asic.supply_voltage_mv(channel, &read.samples)
+                        }
+                    }
+                } else {
+                    None
+                };
+                return Ok(Some(value));
+            }
         }
-        Ok(answered.then_some(samples))
+        Ok(None)
+    }
+
+    /// Runs a sensor reading to its end.
+    async fn read_sensor(
+        &mut self,
+        mut read: SensorRead,
+    ) -> Result<Option<f32>, U::Error, OB::Error, OR::Error> {
+        loop {
+            if let Some(value) = self.sensor_step(&mut read).await? {
+                return Ok(value);
+            }
+        }
     }
 
     /// ## Enable the I2C master of one asic
@@ -663,15 +750,14 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
     /// ## Read the die temperature of one asic, in °C
     ///
     /// Returns `None` if the asic has no die temperature reading or did not answer. Other
-    /// responses received meanwhile, nonces included, are kept for [`Chain::poll_response`].
+    /// responses received meanwhile, nonces included, are kept for [`Chain::poll_response`], up
+    /// to `PENDING_SIZE`: while hashing, run the reading with [`Chain::sensor_step`] instead.
     pub async fn read_die_temp(
         &mut self,
         asic_index: usize,
     ) -> Result<Option<f32>, U::Error, OB::Error, OR::Error> {
-        Ok(self
-            .read_sensor(asic_index, |asic, dest| asic.die_temp_next(dest))
-            .await?
-            .and_then(|samples| self.asic.die_temp_celsius(&samples)))
+        self.read_sensor(SensorRead::new(asic_index, Sensor::DieTemp))
+            .await
     }
 
     /// ## Read a supply voltage of one asic, in mV
@@ -684,12 +770,8 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
         asic_index: usize,
         channel: u8,
     ) -> Result<Option<f32>, U::Error, OB::Error, OR::Error> {
-        Ok(self
-            .read_sensor(asic_index, |asic, dest| {
-                asic.supply_voltage_next(dest, channel)
-            })
-            .await?
-            .and_then(|samples| self.asic.supply_voltage_mv(channel, &samples)))
+        self.read_sensor(SensorRead::new(asic_index, Sensor::SupplyVoltage(channel)))
+            .await
     }
 
     /// ## Enumerate all asics on the chain
@@ -1176,6 +1258,7 @@ mod tests {
 
     use super::*;
     use bm1366::BM1366;
+    use bm1370::BM1370;
     use bm13xx_protocol::response::{JobVersionResponse, RegisterResponse};
     use core::convert::Infallible;
     use std::{collections::VecDeque, vec::Vec};
@@ -1244,12 +1327,20 @@ mod tests {
     type MockChain = Chain<BM1366, MockUart, MockPin, MockPin, MockDelay>;
 
     fn chain(rx: &[u8]) -> MockChain {
+        chain_with(
+            BM1366::default(),
+            MockUart(rx.iter().copied().collect(), Vec::new()),
+        )
+    }
+
+    /// One chip of `asic` at address 0 on `uart`.
+    fn chain_with<A: Asic, U>(asic: A, uart: U) -> Chain<A, U, MockPin, MockPin, MockDelay> {
         Chain {
             asic_cnt: 1,
-            asic: BM1366::default(),
+            asic,
             asic_addr_interval: 256,
             domain_cnt: 1,
-            uart: MockUart(rx.iter().copied().collect(), Vec::new()),
+            uart,
             rx_buf: [0; RX_BUF_SIZE],
             rx_free_pos: 0,
             rx_dropped: 0,
@@ -1270,7 +1361,9 @@ mod tests {
         }
     }
 
-    async fn poll_all(chain: &mut MockChain) -> Vec<ResponseType> {
+    async fn poll_all<A: Asic, U: Read + ReadReady + Write + Baud>(
+        chain: &mut Chain<A, U, MockPin, MockPin, MockDelay>,
+    ) -> Vec<ResponseType> {
         let mut resps = Vec::new();
         for _ in 0..8 {
             if let Some(resp) = chain.poll_response().await.unwrap() {
@@ -1638,6 +1731,96 @@ mod tests {
         assert_eq!(nonces, [nonce, nonce + 1]);
         // each nonce is counted once, when it is received
         assert_eq!(chain.chip_nonce_counts(), &[2]);
+    }
+
+    /// A chip on the serial line that answers each register read with the next of `values`, a
+    /// nonce reaching the host before the answer to every command.
+    struct ChipUart {
+        rx: VecDeque<u8>,
+        values: VecDeque<u32>,
+        nonce: u32,
+    }
+
+    impl embedded_io_async::ErrorType for ChipUart {
+        type Error = Infallible;
+    }
+
+    impl Read for ChipUart {
+        async fn read(&mut self, buf: &mut [u8]) -> core::result::Result<usize, Infallible> {
+            let n = buf.len().min(self.rx.len());
+            for (b, d) in buf.iter_mut().zip(self.rx.drain(..n)) {
+                *b = d;
+            }
+            Ok(n)
+        }
+    }
+
+    impl ReadReady for ChipUart {
+        fn read_ready(&mut self) -> core::result::Result<bool, Infallible> {
+            Ok(!self.rx.is_empty())
+        }
+    }
+
+    impl Write for ChipUart {
+        async fn write(&mut self, buf: &[u8]) -> core::result::Result<usize, Infallible> {
+            self.rx.extend(nonce_frame(self.nonce));
+            self.nonce += 1;
+            if buf.len() == 7 && buf == Command::read_reg(buf[5], Destination::Chip(buf[4])) {
+                let value = self.values.pop_front().unwrap();
+                self.rx.extend(reg_frame(value, buf[4], buf[5]));
+            }
+            Ok(buf.len())
+        }
+        async fn flush(&mut self) -> core::result::Result<(), Infallible> {
+            Ok(())
+        }
+    }
+
+    impl Baud for ChipUart {
+        fn set_baudrate(&mut self, _baudrate: u32) {}
+    }
+
+    #[tokio::test]
+    async fn sensor_step_lets_the_nonces_through() {
+        // the samples of `BM1370::die_temp_celsius()`'s example: a = 8000, b = 8100
+        let values = (0..42)
+            .map(|i| if i < 21 { 8000 } else { 8100 << 16 })
+            .collect();
+        let uart = ChipUart {
+            rx: VecDeque::new(),
+            values,
+            nonce: 0,
+        };
+        let mut chain = chain_with(BM1370::default(), uart);
+        let mut read = SensorRead::new(0, Sensor::DieTemp);
+        let mut steps = 0;
+        let mut nonces = Vec::new();
+        let celsius = loop {
+            steps += 1;
+            if let Some(value) = chain.sensor_step(&mut read).await.unwrap() {
+                break value;
+            }
+            // at most the nonce that came before a register's answer waits
+            assert!(chain.pending.len() <= 1);
+            for resp in poll_all(&mut chain).await {
+                if let ResponseType::Job(j) = resp {
+                    nonces.push(j.nonce);
+                }
+            }
+        };
+        // 3 + 4 set-up writes and 2 x 21 conversions of a start, a write and a read, then the end
+        assert_eq!(steps, 3 + 21 * 3 + 4 + 21 * 3 + 1);
+        assert!((celsius.unwrap() - (16334.0 * 0.0309 - 769.25)).abs() < 0.001);
+        // every nonce, in order: one per command sent
+        assert_eq!(nonces, (0..steps - 1).collect::<Vec<u32>>());
+    }
+
+    #[tokio::test]
+    async fn sensor_step_ends_at_once_without_a_reading() {
+        let mut chain = chain(&[]);
+        let mut read = SensorRead::new(0, Sensor::DieTemp);
+        assert_eq!(chain.sensor_step(&mut read).await.unwrap(), Some(None));
+        assert!(chain.uart.1.is_empty());
     }
 
     #[tokio::test]
