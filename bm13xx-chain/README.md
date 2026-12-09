@@ -45,9 +45,5 @@ Part of the [`bm13xx-rs`](https://github.com/GPTechinno/bm13xx-rs) workspace.
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](https://github.com/GPTechinno/bm13xx-rs/blob/main/LICENSE-APACHE) or
-[MIT license](https://github.com/GPTechinno/bm13xx-rs/blob/main/LICENSE-MIT) at your option.
-
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in
-the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any
-additional terms or conditions.
+Licensed under the [GNU General Public License, version 3](https://github.com/GPTechinno/bm13xx-rs/blob/main/LICENSE)
+or (at your option) any later version (`GPL-3.0-or-later`).
