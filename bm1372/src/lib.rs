@@ -137,11 +137,14 @@ impl BM1372 {
         self
     }
 
-    /// ## Hash counting number for a chain of `chain_asic_num` chips
+    /// ## Hash counting number for chips `asic_addr_interval` apart
     ///
     /// 85 % of a core's half nonce range time: `⌊85 × ⌊⌊⌊((2 × interval) << 24) / 512⌋ × 25 / f⌋ / 2⌋ / 100⌋`,
-    /// `f` the current hash frequency in MHz. The BM1372 counts its address interval over 7 address
-    /// bits, `min(128 / chips, 3)`, so twice that in the 8-bit address space.
+    /// `f` the current hash frequency in MHz. The BM1372 counts its address over 7 bits, so the
+    /// chips' interval on the wire covers twice the nonces it would on an 8-bit address. At the
+    /// largest interval, [`BM1372_MAX_ADDR_INTERVAL`], a core's range is 2^20 nonces; a batch
+    /// sweeping more runs into another core's nonces, which then come back twice. The 15 % left
+    /// covers a frequency raised before the number is written again.
     ///
     /// ### Example
     /// ```
@@ -150,11 +153,12 @@ impl BM1372 {
     ///
     /// let mut bm1372 = BM1372::default();
     /// bm1372.set_hash_freq(HertzU64::MHz(490));
-    /// assert_eq!(bm1372.hash_counting_number(2), 4262);
-    /// assert_eq!(bm1372.hash_counting_number(60), 2841);
+    /// assert_eq!(bm1372.hash_counting_number(0x10), 22736); // up to 16 chips
+    /// assert_eq!(bm1372.hash_counting_number(0x04), 5683); // 60 chips
+    /// assert_eq!(bm1372.hash_counting_number(0x20), 22736);
     /// ```
-    pub fn hash_counting_number(&self, chain_asic_num: usize) -> u32 {
-        let addr_interval = (128 / chain_asic_num.max(1)).clamp(1, 3);
+    pub fn hash_counting_number(&self, asic_addr_interval: usize) -> u32 {
+        let addr_interval = asic_addr_interval.clamp(1, BM1372_MAX_ADDR_INTERVAL);
         bm13xx_asic::hash_counting::hash_counting_number(
             ((2 * addr_interval) as u64) << 24,
             BM1372_CORE_CNT,
@@ -978,7 +982,7 @@ impl Asic for BM1372 {
     /// let mut bm1372 = BM1372::default();
     /// bm1372.set_hash_freq(HertzU64::MHz(490));
     /// let hcn = bm1372.set_version_rolling_next(0x1fff_e000, 2, 0x10).unwrap();
-    /// assert_eq!(hcn.cmd[5..10], [HashCountingNumber::ADDR, 0x00, 0x00, 0x10, 0xa6]); // 4262
+    /// assert_eq!(hcn.cmd[5..10], [HashCountingNumber::ADDR, 0x00, 0x00, 0x58, 0xd0]); // 22736
     /// assert_eq!(bm1372.set_version_rolling_next(0x1fff_e000, 2, 0x10), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0xa4, 0x90, 0x00, 0xff, 0xff, 0x1c], delay_ms: 1}));
     /// assert_eq!(bm1372.set_version_rolling_next(0x1fff_e000, 2, 0x10), None);
     /// assert_eq!(bm1372.registers.get(&0xa4), Some(&0x8000_ffff)); // bit 28 is not stored
@@ -986,8 +990,8 @@ impl Asic for BM1372 {
     fn set_version_rolling_next(
         &mut self,
         mask: u32,
-        chain_asic_num: usize,
-        _asic_addr_interval: usize,
+        _chain_asic_num: usize,
+        asic_addr_interval: usize,
     ) -> Option<CmdDelay> {
         match self.seq_step {
             SequenceStep::VersionRolling(step) => match step {
@@ -1015,7 +1019,7 @@ impl Asic for BM1372 {
             _ => {
                 // authorize a VersionRolling sequence start whatever the current step was
                 self.seq_step = SequenceStep::VersionRolling(0);
-                let hcn = self.hash_counting_number(chain_asic_num);
+                let hcn = self.hash_counting_number(asic_addr_interval);
                 self.registers
                     .insert(HashCountingNumber::ADDR, hcn)
                     .unwrap();
