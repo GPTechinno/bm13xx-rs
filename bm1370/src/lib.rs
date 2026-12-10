@@ -323,6 +323,76 @@ impl Asic for BM1370 {
         ]
     }
 
+    /// ## Get the register and bits that let the cores return their register reads
+    ///
+    /// `MISC_CONTROL`'s `RTST_F_EN` and `RTST_M_EN`.
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1370::BM1370;
+    /// use bm13xx_asic::Asic;
+    ///
+    /// assert_eq!(BM1370::default().core_read_gate(), Some((0x18, 0x0F0F_0000)));
+    /// ```
+    fn core_read_gate(&self) -> Option<(u8, u32)> {
+        Some((MiscControlV2::ADDR, MiscControlV2::CORE_READ_RETURNS))
+    }
+
+    /// ## Get the hash domain of a core
+    ///
+    /// Each hash domain is a quarter of the cores, in order.
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1370::BM1370;
+    /// use bm13xx_asic::Asic;
+    ///
+    /// let chip = BM1370::default();
+    /// assert_eq!(chip.core_hash_domain(0), Some(0));
+    /// assert_eq!(chip.core_hash_domain(31), Some(0));
+    /// assert_eq!(chip.core_hash_domain(32), Some(1));
+    /// assert_eq!(chip.core_hash_domain(127), Some(3));
+    /// assert_eq!(chip.core_hash_domain(128), None);
+    /// ```
+    fn core_hash_domain(&self, core: usize) -> Option<usize> {
+        let per_domain = self.core_count() / self.hash_domain_counter_regs().len();
+        (core < self.core_count()).then(|| core / per_domain)
+    }
+
+    /// ## Get the core that found a nonce
+    ///
+    /// Bits 7:1 of the nonce's first response byte.
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1370::BM1370;
+    /// use bm13xx_asic::Asic;
+    ///
+    /// let nonce = u32::from_le_bytes([0xFF, 0x12, 0x34, 0x56]);
+    /// assert_eq!(BM1370::default().nonce_core(nonce), Some(0x7F));
+    /// ```
+    fn nonce_core(&self, nonce: u32) -> Option<usize> {
+        Some(usize::from(nonce as u8 >> 1))
+    }
+
+    /// ## Get a core's hash clock from its `HASH_CLOCK_COUNTER`
+    ///
+    /// Its high byte counts the hash clock cycles in 4 periods of the input clock.
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1370::BM1370;
+    /// use bm13xx_asic::Asic;
+    /// use fugit::HertzU64;
+    ///
+    /// assert_eq!(BM1370::default().core_hash_clock_freq(0x5858), Some(HertzU64::MHz(550)));
+    /// ```
+    fn core_hash_clock_freq(&self, count: u16) -> Option<HertzU64> {
+        Some(HertzU64::Hz(
+            self.input_clock_freq().to_Hz() * u64::from(count >> 8) / 4,
+        ))
+    }
+
     /// ## Reset the Chip to default state
     fn reset(&mut self) {
         self.seq_step = SequenceStep::default();

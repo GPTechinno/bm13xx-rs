@@ -135,6 +135,26 @@ pub trait Asic {
     fn hash_domain_counter_regs(&self) -> &'static [u8] {
         &[]
     }
+    /// Register and bits that let the cores return the reads of their registers, set while they
+    /// are read. `None` when the chip needs none or they are not known.
+    fn core_read_gate(&self) -> Option<(u8, u32)> {
+        None
+    }
+    /// Hash domain of core `core`, the index of its counter in `hash_domain_counter_regs()`.
+    /// `None` when not known.
+    fn core_hash_domain(&self, _core: usize) -> Option<usize> {
+        None
+    }
+    /// Core of its chip that found `nonce` (the header nonce, as `nonce_chip_index()` takes it).
+    /// `None` when the nonce does not tell.
+    fn nonce_core(&self, _nonce: u32) -> Option<usize> {
+        None
+    }
+    /// Hash clock of a core from its `HASH_CLOCK_COUNTER` (core register 4), read once its
+    /// `HASH_CLOCK_CTRL` (core register 3) is 1. `None` when not known.
+    fn core_hash_clock_freq(&self, _count: u16) -> Option<HertzU64> {
+        None
+    }
     /// Die temperature reading sequence for one chip (`dest`). `None` at once when the chip has no
     /// die temperature reading.
     fn die_temp_next(&mut self, _dest: Destination) -> Option<SensorStep> {

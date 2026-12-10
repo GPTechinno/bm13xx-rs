@@ -278,6 +278,76 @@ impl Asic for BM1366 {
         ]
     }
 
+    /// ## Get the register and bits that let the cores return their register reads
+    ///
+    /// `MISC_CONTROL`'s `RTST_F_EN` and `RTST_M_EN`.
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1366::BM1366;
+    /// use bm13xx_asic::Asic;
+    ///
+    /// assert_eq!(BM1366::default().core_read_gate(), Some((0x18, 0x0F0F_0000)));
+    /// ```
+    fn core_read_gate(&self) -> Option<(u8, u32)> {
+        Some((MiscControlV2::ADDR, MiscControlV2::CORE_READ_RETURNS))
+    }
+
+    /// ## Get the hash domain of a core
+    ///
+    /// Each hash domain is a quarter of the cores, in order.
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1366::BM1366;
+    /// use bm13xx_asic::Asic;
+    ///
+    /// let chip = BM1366::default();
+    /// assert_eq!(chip.core_hash_domain(0), Some(0));
+    /// assert_eq!(chip.core_hash_domain(27), Some(0));
+    /// assert_eq!(chip.core_hash_domain(28), Some(1));
+    /// assert_eq!(chip.core_hash_domain(111), Some(3));
+    /// assert_eq!(chip.core_hash_domain(112), None);
+    /// ```
+    fn core_hash_domain(&self, core: usize) -> Option<usize> {
+        let per_domain = self.core_count() / self.hash_domain_counter_regs().len();
+        (core < self.core_count()).then(|| core / per_domain)
+    }
+
+    /// ## Get the core that found a nonce
+    ///
+    /// Bits 7:1 of the nonce's first response byte.
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1366::BM1366;
+    /// use bm13xx_asic::Asic;
+    ///
+    /// let nonce = u32::from_le_bytes([0xDF, 0x12, 0x34, 0x56]);
+    /// assert_eq!(BM1366::default().nonce_core(nonce), Some(0x6F));
+    /// ```
+    fn nonce_core(&self, nonce: u32) -> Option<usize> {
+        Some(usize::from(nonce as u8 >> 1))
+    }
+
+    /// ## Get a core's hash clock from its `HASH_CLOCK_COUNTER`
+    ///
+    /// Its high byte counts the hash clock cycles in 8 periods of the input clock.
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1366::BM1366;
+    /// use bm13xx_asic::Asic;
+    /// use fugit::HertzU64;
+    ///
+    /// assert_eq!(BM1366::default().core_hash_clock_freq(0xA8AB), Some(HertzU64::MHz(525)));
+    /// ```
+    fn core_hash_clock_freq(&self, count: u16) -> Option<HertzU64> {
+        Some(HertzU64::Hz(
+            self.input_clock_freq().to_Hz() * u64::from(count >> 8) / 8,
+        ))
+    }
+
     /// ## Reset the Chip to default state
     fn reset(&mut self) {
         self.seq_step = SequenceStep::default();
@@ -436,15 +506,17 @@ impl Asic for BM1366 {
             .unwrap();
         // self.core_registers.insert(1, 0x00).unwrap(); // not used anywhere in official FW
         self.core_registers.insert(CoreEnableV2::ID, 0x55).unwrap();
-        self.core_registers.insert(CoreError::ID, 0x00).unwrap();
-        self.core_registers.insert(CoreEnable::ID, 0x00).unwrap();
-        self.core_registers.insert(HashClockCtrl::ID, 0x40).unwrap();
         self.core_registers
-            .insert(HashClockCounter::ID, 0x08)
+            .insert(HashClockCtrlV2::ID, 0x00)
             .unwrap();
         self.core_registers
-            .insert(SweepClockCtrl::ID, 0x11)
+            .insert(HashClockCounterV2::ID, 0x00)
             .unwrap();
+        self.core_registers
+            .insert(TimingBorrowMonitorCtrl::ID, 0x40)
+            .unwrap();
+        self.core_registers.insert(PgMont::ID, 0x08).unwrap();
+        self.core_registers.insert(7, 0x11).unwrap();
         self.core_registers.insert(AutoClkEn::ID, 0x00).unwrap();
         self.core_registers.insert(15, 0x00).unwrap();
         self.core_registers.insert(16, 0x00).unwrap();
@@ -548,7 +620,7 @@ impl Asic for BM1366 {
     /// assert_eq!(bm1366.init_next(256), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x14, 0x00, 0x00, 0x00, 0xff, 0x08], delay_ms: 10}));
     /// assert_eq!(bm1366.init_next(256), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x54, 0x00, 0x00, 0x00, 0x03, 0x1d], delay_ms: 0}));
     /// assert_eq!(bm1366.init_next(256), None);
-    /// assert_eq!(bm1366.core_registers.get(&HashClockCtrl::ID).unwrap(), &0x40);
+    /// assert_eq!(bm1366.core_registers.get(&TimingBorrowMonitorCtrl::ID).unwrap(), &0x40);
     /// assert_eq!(bm1366.core_registers.get(&ClockDelayCtrlV2::ID).unwrap(), &0x20);
     /// assert_eq!(bm1366.registers.get(&TicketMask::ADDR).unwrap(), &0x0000_00ff);
     /// assert_eq!(bm1366.registers.get(&AnalogMuxControlV2::ADDR).unwrap(), &0x0000_0003);
@@ -613,18 +685,16 @@ impl Asic for BM1366 {
             _ => {
                 // authorize an Init sequence start whatever the current step was
                 self.seq_step = SequenceStep::Init(0);
-                let hash_clk_ctrl =
-                    HashClockCtrl(*self.core_registers.get(&HashClockCtrl::ID).unwrap())
-                        .enable()
-                        .set_pll_source(0)
-                        .val();
-                self.core_registers
-                    .insert(HashClockCtrl::ID, hash_clk_ctrl)
-                    .unwrap();
+                let timing_borrow = TimingBorrowMonitorCtrl(
+                    *self
+                        .core_registers
+                        .get(&TimingBorrowMonitorCtrl::ID)
+                        .unwrap(),
+                );
                 Some(CmdDelay {
                     cmd: Command::write_reg(
                         CoreRegisterControl::ADDR,
-                        CoreRegisterControl::write_core_reg(0, HashClockCtrl(hash_clk_ctrl)), // CLOCK_CTRL=64
+                        CoreRegisterControl::write_core_reg(0, timing_borrow),
                         Destination::All,
                     ),
                     delay_ms: 10,
@@ -965,112 +1035,99 @@ impl Asic for BM1366 {
     fn reset_core_next(&mut self, dest: Destination) -> Option<CmdDelay> {
         if dest == Destination::All {
             match self.seq_step {
-                SequenceStep::ResetCore(step) => {
-                    match step {
-                        0 => {
-                            self.seq_step = SequenceStep::ResetCore(1);
-                            let misc =
-                                MiscControlV2(*self.registers.get(&MiscControlV2::ADDR).unwrap())
-                                    .set_core_return_nonce(0)
-                                    .set_b27_26(0)
-                                    .set_b25_24(0)
-                                    .set_b19_16(0)
-                                    .val();
-                            self.registers.insert(MiscControlV2::ADDR, misc).unwrap();
-                            Some(CmdDelay {
-                                cmd: Command::write_reg(MiscControlV2::ADDR, misc, dest),
-                                delay_ms: 10,
-                            })
-                        }
-                        1 => {
-                            self.seq_step = SequenceStep::ResetCore(2);
-                            let soft_rst_ctrl = SoftResetControl(
-                                *self.registers.get(&SoftResetControl::ADDR).unwrap(),
-                            )
-                            .set_b8()
-                            .set_b3_0(0)
-                            .val();
-                            self.registers
-                                .insert(SoftResetControl::ADDR, soft_rst_ctrl)
-                                .unwrap();
-                            Some(CmdDelay {
-                                cmd: Command::write_reg(
-                                    SoftResetControl::ADDR,
-                                    soft_rst_ctrl,
-                                    dest,
-                                ),
-                                delay_ms: 10,
-                            })
-                        }
-                        2 => {
-                            self.seq_step = SequenceStep::ResetCore(3);
-                            let misc =
-                                MiscControlV2(*self.registers.get(&MiscControlV2::ADDR).unwrap())
-                                    .set_core_return_nonce(0xf)
-                                    .set_b27_26(0x3)
-                                    .set_b25_24(0x3)
-                                    .set_b19_16(0xf)
-                                    .val();
-                            self.registers.insert(MiscControlV2::ADDR, misc).unwrap();
-                            Some(CmdDelay {
-                                cmd: Command::write_reg(MiscControlV2::ADDR, misc, dest),
-                                delay_ms: 10,
-                            })
-                        }
-                        3 => {
-                            self.seq_step = SequenceStep::ResetCore(4);
-                            let hash_clk_ctrl = HashClockCtrl(
-                                *self.core_registers.get(&HashClockCtrl::ID).unwrap(),
-                            )
-                            .enable()
-                            .set_pll_source(0)
-                            .val();
-                            self.core_registers
-                                .insert(HashClockCtrl::ID, hash_clk_ctrl)
-                                .unwrap();
-                            Some(CmdDelay {
-                                cmd: Command::write_reg(
-                                    CoreRegisterControl::ADDR,
-                                    CoreRegisterControl::write_core_reg(
-                                        0,
-                                        HashClockCtrl(hash_clk_ctrl),
-                                    ), // CLOCK_CTRL=64
-                                    dest,
-                                ),
-                                delay_ms: 10,
-                            })
-                        }
-                        4 => {
-                            self.seq_step = SequenceStep::ResetCore(5);
-                            let clk_dly_ctrl = ClockDelayCtrlV2(
-                                *self.core_registers.get(&ClockDelayCtrlV2::ID).unwrap(),
-                            )
-                            .set_ccdly(0)
-                            .set_pwth(4)
-                            .disable_sweep_frequency_mode()
-                            .val();
-                            self.core_registers
-                                .insert(ClockDelayCtrlV2::ID, clk_dly_ctrl)
-                                .unwrap();
-                            Some(CmdDelay {
-                                cmd: Command::write_reg(
-                                    CoreRegisterControl::ADDR,
-                                    CoreRegisterControl::write_core_reg(
-                                        0,
-                                        ClockDelayCtrlV2(clk_dly_ctrl),
-                                    ),
-                                    dest,
-                                ),
-                                delay_ms: 10,
-                            })
-                        }
-                        5 => {
-                            self.seq_step = SequenceStep::None;
-                            None
-                        }
-                        _ => unreachable!(),
+                SequenceStep::ResetCore(step) => match step {
+                    0 => {
+                        self.seq_step = SequenceStep::ResetCore(1);
+                        let misc =
+                            MiscControlV2(*self.registers.get(&MiscControlV2::ADDR).unwrap())
+                                .set_core_return_nonce(0)
+                                .set_b27_26(0)
+                                .set_b25_24(0)
+                                .set_b19_16(0)
+                                .val();
+                        self.registers.insert(MiscControlV2::ADDR, misc).unwrap();
+                        Some(CmdDelay {
+                            cmd: Command::write_reg(MiscControlV2::ADDR, misc, dest),
+                            delay_ms: 10,
+                        })
                     }
-                }
+                    1 => {
+                        self.seq_step = SequenceStep::ResetCore(2);
+                        let soft_rst_ctrl =
+                            SoftResetControl(*self.registers.get(&SoftResetControl::ADDR).unwrap())
+                                .set_b8()
+                                .set_b3_0(0)
+                                .val();
+                        self.registers
+                            .insert(SoftResetControl::ADDR, soft_rst_ctrl)
+                            .unwrap();
+                        Some(CmdDelay {
+                            cmd: Command::write_reg(SoftResetControl::ADDR, soft_rst_ctrl, dest),
+                            delay_ms: 10,
+                        })
+                    }
+                    2 => {
+                        self.seq_step = SequenceStep::ResetCore(3);
+                        let misc =
+                            MiscControlV2(*self.registers.get(&MiscControlV2::ADDR).unwrap())
+                                .set_core_return_nonce(0xf)
+                                .set_b27_26(0x3)
+                                .set_b25_24(0x3)
+                                .set_b19_16(0xf)
+                                .val();
+                        self.registers.insert(MiscControlV2::ADDR, misc).unwrap();
+                        Some(CmdDelay {
+                            cmd: Command::write_reg(MiscControlV2::ADDR, misc, dest),
+                            delay_ms: 10,
+                        })
+                    }
+                    3 => {
+                        self.seq_step = SequenceStep::ResetCore(4);
+                        let timing_borrow = TimingBorrowMonitorCtrl(
+                            *self
+                                .core_registers
+                                .get(&TimingBorrowMonitorCtrl::ID)
+                                .unwrap(),
+                        );
+                        Some(CmdDelay {
+                            cmd: Command::write_reg(
+                                CoreRegisterControl::ADDR,
+                                CoreRegisterControl::write_core_reg(0, timing_borrow),
+                                dest,
+                            ),
+                            delay_ms: 10,
+                        })
+                    }
+                    4 => {
+                        self.seq_step = SequenceStep::ResetCore(5);
+                        let clk_dly_ctrl = ClockDelayCtrlV2(
+                            *self.core_registers.get(&ClockDelayCtrlV2::ID).unwrap(),
+                        )
+                        .set_ccdly(0)
+                        .set_pwth(4)
+                        .disable_sweep_frequency_mode()
+                        .val();
+                        self.core_registers
+                            .insert(ClockDelayCtrlV2::ID, clk_dly_ctrl)
+                            .unwrap();
+                        Some(CmdDelay {
+                            cmd: Command::write_reg(
+                                CoreRegisterControl::ADDR,
+                                CoreRegisterControl::write_core_reg(
+                                    0,
+                                    ClockDelayCtrlV2(clk_dly_ctrl),
+                                ),
+                                dest,
+                            ),
+                            delay_ms: 10,
+                        })
+                    }
+                    5 => {
+                        self.seq_step = SequenceStep::None;
+                        None
+                    }
+                    _ => unreachable!(),
+                },
                 _ => {
                     // authorize a ResetCore sequence start whatever the current step was
                     self.seq_step = SequenceStep::ResetCore(0);
@@ -1089,92 +1146,84 @@ impl Asic for BM1366 {
             }
         } else {
             match self.seq_step {
-                SequenceStep::ResetCore(step) => {
-                    match step {
-                        0 => {
-                            self.seq_step = SequenceStep::ResetCore(1);
-                            let misc =
-                                MiscControlV2(*self.registers.get(&MiscControlV2::ADDR).unwrap())
-                                    .set_core_return_nonce(0xf)
-                                    .set_b27_26(0)
-                                    .set_b25_24(0)
-                                    .set_b19_16(0)
-                                    .val();
-                            self.registers.insert(MiscControlV2::ADDR, misc).unwrap();
-                            Some(CmdDelay {
-                                cmd: Command::write_reg(MiscControlV2::ADDR, misc, dest),
-                                delay_ms: 10,
-                            })
-                        }
-                        1 => {
-                            self.seq_step = SequenceStep::ResetCore(2);
-                            let hash_clk_ctrl = HashClockCtrl(
-                                *self.core_registers.get(&HashClockCtrl::ID).unwrap(),
-                            )
-                            .enable()
-                            .set_pll_source(0)
-                            .val();
-                            self.core_registers
-                                .insert(HashClockCtrl::ID, hash_clk_ctrl)
-                                .unwrap();
-                            Some(CmdDelay {
-                                cmd: Command::write_reg(
-                                    CoreRegisterControl::ADDR,
-                                    CoreRegisterControl::write_core_reg(
-                                        0,
-                                        HashClockCtrl(hash_clk_ctrl),
-                                    ), // CLOCK_CTRL=64
-                                    dest,
-                                ),
-                                delay_ms: 10,
-                            })
-                        }
-                        2 => {
-                            self.seq_step = SequenceStep::ResetCore(3);
-                            let clk_dly_ctrl = ClockDelayCtrlV2(
-                                *self.core_registers.get(&ClockDelayCtrlV2::ID).unwrap(),
-                            )
-                            .set_ccdly(0)
-                            .set_pwth(4)
-                            .disable_sweep_frequency_mode()
-                            .val();
-                            self.core_registers
-                                .insert(ClockDelayCtrlV2::ID, clk_dly_ctrl)
-                                .unwrap();
-                            Some(CmdDelay {
-                                cmd: Command::write_reg(
-                                    CoreRegisterControl::ADDR,
-                                    CoreRegisterControl::write_core_reg(
-                                        0,
-                                        ClockDelayCtrlV2(clk_dly_ctrl),
-                                    ),
-                                    dest,
-                                ),
-                                delay_ms: 10,
-                            })
-                        }
-                        3 => {
-                            self.seq_step = SequenceStep::ResetCore(4);
-                            let core_reg2 = 0xAA;
-                            self.core_registers
-                                .insert(CoreEnableV2::ID, core_reg2)
-                                .unwrap();
-                            Some(CmdDelay {
-                                cmd: Command::write_reg(
-                                    CoreRegisterControl::ADDR,
-                                    CoreRegisterControl::write_core_reg(0, CoreEnableV2(core_reg2)),
-                                    dest,
-                                ),
-                                delay_ms: 10,
-                            })
-                        }
-                        4 => {
-                            self.seq_step = SequenceStep::None;
-                            None
-                        }
-                        _ => unreachable!(),
+                SequenceStep::ResetCore(step) => match step {
+                    0 => {
+                        self.seq_step = SequenceStep::ResetCore(1);
+                        let misc =
+                            MiscControlV2(*self.registers.get(&MiscControlV2::ADDR).unwrap())
+                                .set_core_return_nonce(0xf)
+                                .set_b27_26(0)
+                                .set_b25_24(0)
+                                .set_b19_16(0)
+                                .val();
+                        self.registers.insert(MiscControlV2::ADDR, misc).unwrap();
+                        Some(CmdDelay {
+                            cmd: Command::write_reg(MiscControlV2::ADDR, misc, dest),
+                            delay_ms: 10,
+                        })
                     }
-                }
+                    1 => {
+                        self.seq_step = SequenceStep::ResetCore(2);
+                        let timing_borrow = TimingBorrowMonitorCtrl(
+                            *self
+                                .core_registers
+                                .get(&TimingBorrowMonitorCtrl::ID)
+                                .unwrap(),
+                        );
+                        Some(CmdDelay {
+                            cmd: Command::write_reg(
+                                CoreRegisterControl::ADDR,
+                                CoreRegisterControl::write_core_reg(0, timing_borrow),
+                                dest,
+                            ),
+                            delay_ms: 10,
+                        })
+                    }
+                    2 => {
+                        self.seq_step = SequenceStep::ResetCore(3);
+                        let clk_dly_ctrl = ClockDelayCtrlV2(
+                            *self.core_registers.get(&ClockDelayCtrlV2::ID).unwrap(),
+                        )
+                        .set_ccdly(0)
+                        .set_pwth(4)
+                        .disable_sweep_frequency_mode()
+                        .val();
+                        self.core_registers
+                            .insert(ClockDelayCtrlV2::ID, clk_dly_ctrl)
+                            .unwrap();
+                        Some(CmdDelay {
+                            cmd: Command::write_reg(
+                                CoreRegisterControl::ADDR,
+                                CoreRegisterControl::write_core_reg(
+                                    0,
+                                    ClockDelayCtrlV2(clk_dly_ctrl),
+                                ),
+                                dest,
+                            ),
+                            delay_ms: 10,
+                        })
+                    }
+                    3 => {
+                        self.seq_step = SequenceStep::ResetCore(4);
+                        let core_reg2 = 0xAA;
+                        self.core_registers
+                            .insert(CoreEnableV2::ID, core_reg2)
+                            .unwrap();
+                        Some(CmdDelay {
+                            cmd: Command::write_reg(
+                                CoreRegisterControl::ADDR,
+                                CoreRegisterControl::write_core_reg(0, CoreEnableV2(core_reg2)),
+                                dest,
+                            ),
+                            delay_ms: 10,
+                        })
+                    }
+                    4 => {
+                        self.seq_step = SequenceStep::None;
+                        None
+                    }
+                    _ => unreachable!(),
+                },
                 _ => {
                     // authorize a ResetCore sequence start whatever the current step was
                     self.seq_step = SequenceStep::ResetCore(0);
