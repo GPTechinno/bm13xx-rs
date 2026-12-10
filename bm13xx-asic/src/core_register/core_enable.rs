@@ -36,7 +36,9 @@ impl defmt::Format for CoreEnable {
 ///
 /// Core register 2 on the BM1366 and later; `CoreEnable` is core register 4 of the older chips.
 ///
-/// Bits 15:8 (`CORE_EN_N`) lie beyond the 8 bits a core register write carries.
+/// Bits 15:8 (`CORE_EN_N`) lie beyond the 8 bits a core register write carries. A read of the
+/// register returns the byte last written in bits 15:8 and its complement in bits 7:0 (`0xAA`
+/// written reads `0xAA55`); 0 after the reset.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct CoreEnableV2(pub u8);
 impl_boilerplate_for_core_reg!(CoreEnableV2);

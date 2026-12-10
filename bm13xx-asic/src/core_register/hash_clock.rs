@@ -171,6 +171,9 @@ impl defmt::Format for HashClockCtrlV2 {
 ///
 /// Core register 4 on the BM1366 and later; `HashClockCounter` is core register 6 of the older chips.
 ///
+/// Read once [`HashClockCtrlV2`] is 1, each byte a count of the hash clock; both read 8 right after
+/// the reset on the BM1366, BM1368 and BM1370.
+///
 /// Bits 15:8 (`PIPE63_CLOCK_CNT`) lie beyond the 8 bits a core register write carries.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct HashClockCounterV2(pub u8);

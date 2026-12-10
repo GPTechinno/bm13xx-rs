@@ -500,12 +500,11 @@ impl Asic for BM1366 {
         self.registers.insert(RegF4::ADDR, 0x0000_0000).unwrap();
         self.registers.insert(RegF8::ADDR, 0x0000_0000).unwrap();
         self.registers.insert(RegFC::ADDR, 0x0000_0000).unwrap();
-        // Default Core Registers Value
+        // Default Core Registers Value, as the cores read them after the reset
         self.core_registers
             .insert(ClockDelayCtrlV2::ID, 0x98)
             .unwrap();
-        // self.core_registers.insert(1, 0x00).unwrap(); // not used anywhere in official FW
-        self.core_registers.insert(CoreEnableV2::ID, 0x55).unwrap();
+        self.core_registers.insert(CoreEnableV2::ID, 0x00).unwrap();
         self.core_registers
             .insert(HashClockCtrlV2::ID, 0x00)
             .unwrap();
@@ -518,9 +517,15 @@ impl Asic for BM1366 {
         self.core_registers.insert(PgMont::ID, 0x08).unwrap();
         self.core_registers.insert(7, 0x11).unwrap();
         self.core_registers.insert(AutoClkEn::ID, 0x00).unwrap();
-        self.core_registers.insert(15, 0x00).unwrap();
-        self.core_registers.insert(16, 0x00).unwrap();
+        self.core_registers
+            .insert(ProcessMonitorCtrlV2::ID, 0x00)
+            .unwrap();
+        self.core_registers
+            .insert(ProcessMonitorDataV2::ID, 0x00)
+            .unwrap();
+        self.core_registers.insert(17, 0x04).unwrap();
         self.core_registers.insert(OcvPulseWidth::ID, 0x00).unwrap();
+        self.core_registers.insert(OcvSel::ID, 0x80).unwrap();
     }
 
     /// ## Get the Chip ID

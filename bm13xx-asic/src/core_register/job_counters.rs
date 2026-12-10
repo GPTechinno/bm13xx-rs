@@ -4,7 +4,7 @@ use crate::core_register::CoreRegister;
 ///
 /// Core register numbering of the BM1366 and later.
 ///
-/// Reads `0xFF` on the cores of a mining chip.
+/// 0 after the reset, it counts up to `0xFF` and stays there.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct JobValidCnt(pub u8);
 impl_boilerplate_for_core_reg!(JobValidCnt);
@@ -48,8 +48,8 @@ impl defmt::Format for JobValidCnt {
 /// Core register numbering of the BM1366 and later.
 ///
 /// Each core counts its hits at difficulty 1, those that fail the chip's check included,
-/// whatever the ticket mask, in more than 8 bits (read back in 16). Its count less the core's
-/// nonces received is the core's errors.
+/// whatever the ticket mask, in more than 8 bits (read back in 16), from the reset on. Its count less
+/// the core's nonces received is the core's errors.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct GoldTicketCnt(pub u8);
 impl_boilerplate_for_core_reg!(GoldTicketCnt);

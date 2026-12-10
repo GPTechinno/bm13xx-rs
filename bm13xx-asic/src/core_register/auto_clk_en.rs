@@ -2,7 +2,8 @@ use crate::core_register::CoreRegister;
 
 /// # Auto Clock Enable core register (`AUTO_CLK_EN`)
 ///
-/// Core register numbering of the BM1368 and later.
+/// Core register numbering of the BM1366 and later. Of a write of `0xFF` the BM1366 keeps `0x61`,
+/// the BM1368 and BM1370 `0x60`. Reset value 0.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct AutoClkEn(pub u8);
 impl_boilerplate_for_core_reg!(AutoClkEn);

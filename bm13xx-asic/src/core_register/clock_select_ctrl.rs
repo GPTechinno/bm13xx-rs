@@ -2,7 +2,8 @@ use crate::core_register::CoreRegister;
 
 /// # Clock Select Ctrl core register (`CLOCK_SELECT_CTRL`)
 ///
-/// Core register numbering of the BM1368 and later.
+/// Core register numbering of the BM1368 and later, which keep bit 0 alone of a write; the BM1366
+/// keeps none. Reset value 0.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct ClockSelectCtrl(pub u8);
 impl_boilerplate_for_core_reg!(ClockSelectCtrl);

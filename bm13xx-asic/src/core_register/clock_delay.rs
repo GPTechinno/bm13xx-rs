@@ -302,6 +302,9 @@ impl defmt::Format for ClockDelayCtrlV2 {
 /// - PWth in bits \[4:2\],
 /// - Hash Clock Enable in bit 1,
 /// - Sweep Frequency Mode in bit 0.
+///
+/// Bit 1 reads 1 whatever is written, on the BM1368 and BM1370; the BM1368 keeps no write of bit 2
+/// either. Reset value `0x98` on the BM1368 (read `0x9A`), `0x52` on the BM1370.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct ClockDelayCtrlV3(pub u8);
 impl_boilerplate_for_core_reg!(ClockDelayCtrlV3);

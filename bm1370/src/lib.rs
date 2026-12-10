@@ -568,14 +568,11 @@ impl Asic for BM1370 {
         self.registers.insert(RegF4::ADDR, 0x0000_0000).unwrap();
         self.registers.insert(RegF8::ADDR, 0x0000_0000).unwrap();
         self.registers.insert(RegFC::ADDR, 0x0000_0000).unwrap();
-        // Default Core Registers Value
+        // Default Core Registers Value, as the cores read them after the reset
         self.core_registers
             .insert(ClockDelayCtrlV3::ID, 0x52)
             .unwrap();
-        // self.core_registers.insert(1, 0x00).unwrap(); // not used anywhere in official FW
-        self.core_registers.insert(CoreEnableV2::ID, 0x55).unwrap();
-        // self.core_registers.insert(CoreError::ID, 0x00).unwrap();
-        // self.core_registers.insert(CoreEnable::ID, 0x08).unwrap();
+        self.core_registers.insert(CoreEnableV2::ID, 0x00).unwrap();
         self.core_registers
             .insert(HashClockCtrlV2::ID, 0x00)
             .unwrap();
@@ -583,28 +580,16 @@ impl Asic for BM1370 {
             .insert(HashClockCounterV2::ID, 0x00)
             .unwrap();
         self.core_registers.insert(PgMont::ID, 0x08).unwrap();
-        // self
-        //     .core_registers
-        //     .insert(SweepClockCtrl::ID, 0x00)
-        //     .unwrap();
         self.core_registers.insert(AutoClkEn::ID, 0x00).unwrap();
-        // self.core_registers.insert(9, 0x00).unwrap();
-        // self.core_registers.insert(9, 0x00).unwrap();
         self.core_registers
             .insert(ClockSelectCtrl::ID, 0x00)
             .unwrap();
-        // self.core_registers.insert(12, 0x00).unwrap();
-        // self.core_registers.insert(13, 0x15).unwrap();
-        // self.core_registers.insert(14, 0x00).unwrap();
-        // self.core_registers.insert(15, 0x00).unwrap();
-        // self.core_registers.insert(16, 0xbe).unwrap();
-        // self.core_registers.insert(17, 0x00).unwrap();
-        // self.core_registers.insert(18, 0x00).unwrap();
-        // self.core_registers.insert(19, 0x00).unwrap();
-        // self.core_registers.insert(20, 0x00).unwrap();
-        // self.core_registers.insert(21, 0x00).unwrap();
+        self.core_registers.insert(FakeNonceData::ID, 0x00).unwrap();
+        self.core_registers
+            .insert(NonceBinOverflowControl::ID, 0x15)
+            .unwrap();
         self.core_registers.insert(OcvPulseWidth::ID, 0x00).unwrap();
-        // self.core_registers.insert(23, 0x80).unwrap();
+        self.core_registers.insert(OcvSel::ID, 0x80).unwrap();
     }
 
     /// ## Get the Chip ID

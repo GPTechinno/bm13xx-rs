@@ -2,7 +2,8 @@ use crate::core_register::CoreRegister;
 
 /// # Fake Nonce Data core register (`FAKE_NONCE_DATA`)
 ///
-/// Core register numbering of the BM1366 and later.
+/// Core register numbering of the BM1366 and later. The BM1368 and BM1370 keep the 8 bits of a
+/// write, the BM1366 none. Reset value 0.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct FakeNonceData(pub u8);
 impl_boilerplate_for_core_reg!(FakeNonceData);

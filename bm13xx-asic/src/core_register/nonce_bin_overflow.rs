@@ -4,7 +4,10 @@ use crate::core_register::CoreRegister;
 ///
 /// Core register numbering of the BM1368 and later.
 ///
-/// `NONCE_OF_STS` is a status bit.
+/// `NONCE_OF_STS` is a status bit: set from the reset (`0x15`), cleared by a write of 0, set again
+/// by the cores. Only bits 4, 2 and 0 take a write. While `GOLDEN_TICKET_EN` is clear, the cores
+/// still count their hits ([`GoldTicketCnt`](crate::core_register::GoldTicketCnt)) but the chip
+/// returns no nonce and its nonce counters stay. The BM1366 keeps none of these bits.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct NonceBinOverflowControl(pub u8);
 impl_boilerplate_for_core_reg!(NonceBinOverflowControl);
