@@ -2,7 +2,7 @@ use crate::core_register::CoreRegister;
 
 /// # Core Error core register
 ///
-/// Core register 3 of the older numbering (BM1397). On the BM1368 and later, core register 3 is [`HashClockCtrlV2`](crate::core_register::HashClockCtrlV2).
+/// Core register 3 of the older numbering (BM1397). On the BM1366 and later, core register 3 is [`HashClockCtrlV2`](crate::core_register::HashClockCtrlV2).
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct CoreError(pub u8);
 impl_boilerplate_for_core_reg!(CoreError);
@@ -66,5 +66,87 @@ impl defmt::Format for CoreError {
             self.ini_nonce_err(),
             self.cmd_err_cnt()
         );
+    }
+}
+
+/// # Core Front Error core register (`CORE_FRONT_ERROR`)
+///
+/// Core register numbering of the BM1366 and later.
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
+pub struct CoreFrontError(pub u8);
+impl_boilerplate_for_core_reg!(CoreFrontError);
+
+impl CoreFrontError {
+    pub const ID: u8 = 1;
+
+    /// ## Get the value.
+    ///
+    /// ### Example
+    ///
+    /// ```
+    /// use bm13xx_asic::core_register::{CoreRegister, CoreFrontError};
+    ///
+    /// let reg = CoreFrontError(0);
+    /// assert_eq!(reg.value(), 0);
+    /// assert_eq!(reg.id(), 1);
+    /// ```
+    pub const fn value(&self) -> u8 {
+        self.0
+    }
+}
+
+impl ::core::fmt::Display for CoreFrontError {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("CoreFrontError")
+            .field("value", &self.value())
+            .finish()
+    }
+}
+
+#[cfg(feature = "defmt")]
+impl defmt::Format for CoreFrontError {
+    fn format(&self, fmt: defmt::Formatter) {
+        defmt::write!(fmt, "CoreFrontError {{ value: {} }}", self.value());
+    }
+}
+
+/// # Core Mid Error core register (`CORE_MID_ERROR`)
+///
+/// Core register numbering of the BM1366 and later.
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
+pub struct CoreMidError(pub u8);
+impl_boilerplate_for_core_reg!(CoreMidError);
+
+impl CoreMidError {
+    pub const ID: u8 = 14;
+
+    /// ## Get the value.
+    ///
+    /// ### Example
+    ///
+    /// ```
+    /// use bm13xx_asic::core_register::{CoreRegister, CoreMidError};
+    ///
+    /// let reg = CoreMidError(0);
+    /// assert_eq!(reg.value(), 0);
+    /// assert_eq!(reg.id(), 14);
+    /// ```
+    pub const fn value(&self) -> u8 {
+        self.0
+    }
+}
+
+impl ::core::fmt::Display for CoreMidError {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("CoreMidError")
+            .field("value", &self.value())
+            .finish()
+    }
+}
+
+#[cfg(feature = "defmt")]
+impl defmt::Format for CoreMidError {
+    fn format(&self, fmt: defmt::Formatter) {
+        defmt::write!(fmt, "CoreMidError {{ value: {} }}", self.value());
     }
 }

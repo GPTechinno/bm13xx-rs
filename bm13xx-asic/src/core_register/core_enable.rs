@@ -2,7 +2,7 @@ use crate::core_register::CoreRegister;
 
 /// # Core Enable core register
 ///
-/// Core register 4 of the older numbering (BM1397). On the BM1368 and later the core enable is
+/// Core register 4 of the older numbering (BM1397). On the BM1366 and later the core enable is
 /// [`CoreEnableV2`](crate::core_register::CoreEnableV2), core register 2, and core register 4 is
 /// [`HashClockCounterV2`](crate::core_register::HashClockCounterV2).
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
@@ -32,9 +32,9 @@ impl defmt::Format for CoreEnable {
 
 /// # Core Enable core register (`CORE_EN`)
 ///
-/// Core register numbering of the BM1368 and later.
+/// Core register numbering of the BM1366 and later.
 ///
-/// Core register 2 on the BM1368 and later; `CoreEnable` is core register 4 of the older chips.
+/// Core register 2 on the BM1366 and later; `CoreEnable` is core register 4 of the older chips.
 ///
 /// Bits 15:8 (`CORE_EN_N`) lie beyond the 8 bits a core register write carries.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]

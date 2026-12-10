@@ -66,7 +66,7 @@ pub use clock_order::{
     ClockOrderControl0, ClockOrderControl1, ClockOrderStatus, ClockSelect, OrderedClockEnable,
     OrderedClockMonitor,
 };
-pub use core_register::{CoreRegisterControl, CoreRegisterValue};
+pub use core_register::{CoreRegisterControl, CoreRegisterValue, CoreRegisterValueV2};
 pub use error_flag::ErrorFlag;
 pub use external_temperature_sensor::ExternalTemperatureSensorRead;
 pub use fast_uart::{

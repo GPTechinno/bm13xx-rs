@@ -323,6 +323,83 @@ impl MiscControlV2 {
         self.0 |= ((b19_16 as u32) & Self::B19_16_MASK) << Self::B19_16_OFFSET;
         self
     }
+
+    /// The bits of `RTST_F_EN` (27:24) and `RTST_M_EN` (19:16), which let the cores return the
+    /// reads of their registers.
+    pub const CORE_READ_RETURNS: u32 = 0x0F0F_0000;
+
+    /// ## Handle the `RTST_F_EN` field.
+    ///
+    /// Bits 27:24 (`b27_26` and `b25_24`): the cores return the reads of their registers, one bit
+    /// per group of 32 cores.
+    ///
+    /// ### Example
+    ///
+    /// ```
+    /// use bm13xx_asic::register::MiscControlV2;
+    ///
+    /// let mut misc = MiscControlV2(0xF000_C100);
+    /// assert_eq!(misc.rtst_f_en(), 0);
+    /// assert_eq!(misc.set_rtst_f_en(0xf).rtst_f_en(), 0xf);
+    /// assert_eq!(misc.0, 0xFF00_C100);
+    /// assert_eq!(misc.set_rtst_f_en(0x10).rtst_f_en(), 0); // out of bound value
+    /// ```
+    pub const fn rtst_f_en(&self) -> u8 {
+        ((self.0 >> Self::B25_24_OFFSET) & 0b1111) as u8
+    }
+    pub fn set_rtst_f_en(&mut self, rtst_f_en: u8) -> &mut Self {
+        self.0 &= !(0b1111 << Self::B25_24_OFFSET);
+        self.0 |= ((rtst_f_en as u32) & 0b1111) << Self::B25_24_OFFSET;
+        self
+    }
+
+    /// ## Handle the `RTST_M_EN` field.
+    ///
+    /// Bits 19:16 (`b19_16`), set with `RTST_F_EN` for the reads of the core registers.
+    ///
+    /// ### Example
+    ///
+    /// ```
+    /// use bm13xx_asic::register::MiscControlV2;
+    ///
+    /// let mut misc = MiscControlV2(0xF000_C100);
+    /// assert_eq!(misc.rtst_m_en(), 0);
+    /// assert_eq!(misc.set_rtst_m_en(0xf).rtst_m_en(), 0xf);
+    /// assert_eq!(misc.0, 0xF00F_C100);
+    /// ```
+    pub const fn rtst_m_en(&self) -> u8 {
+        self.b19_16()
+    }
+    pub fn set_rtst_m_en(&mut self, rtst_m_en: u8) -> &mut Self {
+        self.set_b19_16(rtst_m_en)
+    }
+
+    /// ## Handle the return of the core register reads.
+    ///
+    /// Whether every core returns the reads of its registers: `RTST_F_EN` and `RTST_M_EN` all set.
+    ///
+    /// ### Example
+    ///
+    /// ```
+    /// use bm13xx_asic::register::MiscControlV2;
+    ///
+    /// let mut misc = MiscControlV2(0xF000_C100);
+    /// assert!(!misc.core_reads());
+    /// assert_eq!(misc.set_core_reads(true).0, 0xFF0F_C100);
+    /// assert!(misc.core_reads());
+    /// assert_eq!(misc.set_core_reads(false).0, 0xF000_C100);
+    /// ```
+    pub const fn core_reads(&self) -> bool {
+        self.0 & Self::CORE_READ_RETURNS == Self::CORE_READ_RETURNS
+    }
+    pub fn set_core_reads(&mut self, enable: bool) -> &mut Self {
+        if enable {
+            self.0 |= Self::CORE_READ_RETURNS;
+        } else {
+            self.0 &= !Self::CORE_READ_RETURNS;
+        }
+        self
+    }
 }
 
 impl core::fmt::Display for MiscControlV2 {

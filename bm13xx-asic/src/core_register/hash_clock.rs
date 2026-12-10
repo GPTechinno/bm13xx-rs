@@ -2,7 +2,7 @@ use crate::core_register::CoreRegister;
 
 /// # Hash Clock Ctrl core register
 ///
-/// Core register 5 of the older numbering (BM1397, BM1366). On the BM1368 and later the hash clock control is [`HashClockCtrlV2`](crate::core_register::HashClockCtrlV2), core register 3.
+/// Core register 5 of the older numbering (BM1397). On the BM1366 and later, core register 5 is [`TimingBorrowMonitorCtrl`](crate::core_register::TimingBorrowMonitorCtrl) and the hash clock control is [`HashClockCtrlV2`](crate::core_register::HashClockCtrlV2), core register 3.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct HashClockCtrl(pub u8);
 impl_boilerplate_for_core_reg!(HashClockCtrl);
@@ -22,7 +22,7 @@ impl HashClockCtrl {
     /// ```
     /// use bm13xx_asic::core_register::HashClockCtrl;
     ///
-    /// let mut hash_clock_ctrl = HashClockCtrl(0x40); // BM1366 default value
+    /// let mut hash_clock_ctrl = HashClockCtrl(0x40);
     /// assert!(hash_clock_ctrl.enabled());
     /// assert!(!hash_clock_ctrl.disable().enabled());
     /// assert!(hash_clock_ctrl.enable().enabled());
@@ -45,7 +45,7 @@ impl HashClockCtrl {
     /// ```
     /// use bm13xx_asic::core_register::HashClockCtrl;
     ///
-    /// let mut hash_clock_ctrl = HashClockCtrl(0x40); // BM1366 default value
+    /// let mut hash_clock_ctrl = HashClockCtrl(0x40);
     /// assert_eq!(hash_clock_ctrl.pll_source(), 0);
     /// assert_eq!(hash_clock_ctrl.set_pll_source(1).pll_source(), 1); // max value
     /// assert_eq!(hash_clock_ctrl.set_pll_source(2).pll_source(), 0); // out of bound value
@@ -83,7 +83,7 @@ impl defmt::Format for HashClockCtrl {
 
 /// # Hash Clock Counter core register
 ///
-/// Core register 6 of the older numbering (BM1397). On the BM1368 and later the counter is [`HashClockCounterV2`](crate::core_register::HashClockCounterV2), core register 4, and core register 6 is [`PgMont`](crate::core_register::PgMont).
+/// Core register 6 of the older numbering (BM1397). On the BM1366 and later the counter is [`HashClockCounterV2`](crate::core_register::HashClockCounterV2), core register 4, and core register 6 is [`PgMont`](crate::core_register::PgMont).
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct HashClockCounter(pub u8);
 impl_boilerplate_for_core_reg!(HashClockCounter);
@@ -111,9 +111,9 @@ impl defmt::Format for HashClockCounter {
 
 /// # Hash Clock Ctrl core register (`HASH_CLOCK_CTRL`)
 ///
-/// Core register numbering of the BM1368 and later.
+/// Core register numbering of the BM1366 and later.
 ///
-/// Core register 3 on the BM1368 and later; `HashClockCtrl` is core register 5 of the older chips.
+/// Core register 3 on the BM1366 and later; `HashClockCtrl` is core register 5 of the older chips.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct HashClockCtrlV2(pub u8);
 impl_boilerplate_for_core_reg!(HashClockCtrlV2);
@@ -167,9 +167,9 @@ impl defmt::Format for HashClockCtrlV2 {
 
 /// # Hash Clock Counter core register (`HASH_CLOCK_COUNTER`)
 ///
-/// Core register numbering of the BM1368 and later.
+/// Core register numbering of the BM1366 and later.
 ///
-/// Core register 4 on the BM1368 and later; `HashClockCounter` is core register 6 of the older chips.
+/// Core register 4 on the BM1366 and later; `HashClockCounter` is core register 6 of the older chips.
 ///
 /// Bits 15:8 (`PIPE63_CLOCK_CNT`) lie beyond the 8 bits a core register write carries.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]

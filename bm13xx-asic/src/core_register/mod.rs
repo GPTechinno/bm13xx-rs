@@ -35,21 +35,32 @@ mod clock_delay;
 mod clock_select_ctrl;
 mod core_enable;
 mod core_error;
+mod fake_nonce;
 mod hash_clock;
+mod job_counters;
 mod nonce_bin_overflow;
 mod ocv_pulse_width;
+mod ocv_sel;
 mod pg_mont;
 mod process_monitor;
 mod sweep_clock;
+mod timing_borrow;
 
 pub use auto_clk_en::AutoClkEn;
 pub use clock_delay::{ClockDelayCtrl, ClockDelayCtrlV2, ClockDelayCtrlV3, ClockDelayCtrlV4};
 pub use clock_select_ctrl::ClockSelectCtrl;
 pub use core_enable::{CoreEnable, CoreEnableV2};
-pub use core_error::CoreError;
+pub use core_error::{CoreError, CoreFrontError, CoreMidError};
+pub use fake_nonce::FakeNonceData;
 pub use hash_clock::{HashClockCounter, HashClockCounterV2, HashClockCtrl, HashClockCtrlV2};
+pub use job_counters::{GoldTicketCnt, JobValidCnt};
 pub use nonce_bin_overflow::NonceBinOverflowControl;
 pub use ocv_pulse_width::OcvPulseWidth;
+pub use ocv_sel::OcvSel;
 pub use pg_mont::PgMont;
-pub use process_monitor::{ProcessMonitorCtrl, ProcessMonitorData, ProcessMonitorSelect};
+pub use process_monitor::{
+    ProcessMonitorCtrl, ProcessMonitorCtrlV2, ProcessMonitorData, ProcessMonitorDataV2,
+    ProcessMonitorSelect,
+};
 pub use sweep_clock::SweepClockCtrl;
+pub use timing_borrow::TimingBorrowMonitorCtrl;

@@ -2,7 +2,7 @@ use crate::core_register::CoreRegister;
 
 /// # PG Monitor core register (`PG_MONT`)
 ///
-/// Core register numbering of the BM1368 and later.
+/// Core register numbering of the BM1366 and later.
 ///
 /// Bits 15:8 (`PGM_SEL`, `PGM_OVERLAP_AUX`, `PGM_OVERLAP`) lie beyond the 8 bits a core register write carries.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
