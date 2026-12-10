@@ -77,7 +77,14 @@ use self::fmt::Bytes;
 use self::pattern::{KnownNonce, KnownNonceReport};
 
 use bm13xx_asic::{
-    register::{ChipIdentification, I2CControl, OrderedClockMonitor, PLL0Parameter},
+    core_register::{
+        CoreRegister, GoldTicketCnt, HashClockCounterV2, HashClockCtrlV2, ProcessMonitorCtrlV2,
+        ProcessMonitorDataV2, ProcessMonitorSelect,
+    },
+    register::{
+        ChipIdentification, CoreRegisterControl, CoreRegisterValueV2, I2CControl,
+        OrderedClockMonitor, PLL0Parameter,
+    },
     Asic, CmdDelay, SensorStep,
 };
 use bm13xx_protocol::{
@@ -103,6 +110,13 @@ const PENDING_SIZE: usize = 16;
 const ENUM_QUIET_MS: u32 = 100;
 /// Time to wait for the answer to a register read.
 const READ_TIMEOUT_MS: u32 = 100;
+/// Time to wait for the first core's answer to a core register read, then for each next one.
+const CORE_READ_TIMEOUT_US: u32 = 50_000;
+const CORE_READ_GAP_US: u32 = 30_000;
+/// Between two looks at the serial line while the cores answer: their answers come back to back.
+const CORE_READ_POLL_US: u32 = 100;
+/// After the write that starts a core register's measurement.
+const CORE_MEASURE_DELAY_MS: u32 = 10;
 /// Reads of `I2CControl` waiting for the end of an I2C transaction.
 const I2C_POLLS: usize = 16;
 /// Values read by one sensor reading sequence.
@@ -500,6 +514,199 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
             }
         }
         Ok(Some(values))
+    }
+
+    /// ## Let the cores of every asic return the reads of their registers, or stop them
+    ///
+    /// Sets (or clears) the bits of [`Asic::core_read_gate`] in each chip's register, read first,
+    /// which [`Chain::read_core_register`] needs. Returns false, without a write, when the chips
+    /// have no such bits or a chip did not answer.
+    pub async fn enable_core_reads(
+        &mut self,
+        enable: bool,
+    ) -> Result<bool, U::Error, OB::Error, OR::Error> {
+        let Some((reg_addr, bits)) = self.asic.core_read_gate() else {
+            return Ok(false);
+        };
+        for asic_index in 0..self.asic_cnt {
+            let Some(value) = self.read_register(asic_index, reg_addr).await? else {
+                return Ok(false);
+            };
+            let value = if enable { value | bits } else { value & !bits };
+            let chip_addr = (asic_index * self.asic_addr_interval) as u8;
+            let cmd = Command::write_reg(reg_addr, value, Destination::Chip(chip_addr));
+            self.uart.write_all(&cmd).await.map_err(Error::Io)?;
+        }
+        Ok(true)
+    }
+
+    /// ## Read a core register of the cores of one asic
+    ///
+    /// Reads `core_reg` (its value in the read's value field) on every core of the chip (`core`
+    /// `None`), each answering in turn, or on core `core` alone, once
+    /// [`Chain::enable_core_reads`] has let them. Each answer's 16-bit value goes to
+    /// `values[core]` (cores beyond `values` are only counted). Returns how many cores answered.
+    /// Other responses received meanwhile, nonces included, are kept for
+    /// [`Chain::poll_response`].
+    pub async fn read_core_register(
+        &mut self,
+        asic_index: usize,
+        core: Option<u16>,
+        core_reg: impl CoreRegister,
+        values: &mut [Option<u16>],
+    ) -> Result<usize, U::Error, OB::Error, OR::Error> {
+        self.read_core_answers(asic_index, core, core_reg, |core, data| {
+            if let Some(value) = values.get_mut(usize::from(core)) {
+                *value = Some(data);
+            }
+        })
+        .await
+    }
+
+    /// Reads `core_reg` on the cores of one asic as [`Chain::read_core_register`] does, giving
+    /// each answer's core and value to `answer`.
+    async fn read_core_answers(
+        &mut self,
+        asic_index: usize,
+        core: Option<u16>,
+        core_reg: impl CoreRegister,
+        mut answer: impl FnMut(u16, u16),
+    ) -> Result<usize, U::Error, OB::Error, OR::Error> {
+        let chip_addr = (asic_index * self.asic_addr_interval) as u8;
+        let (control, expected) = match core {
+            Some(core) => (CoreRegisterControl::read_one_core_reg(core, core_reg), 1),
+            None => (
+                CoreRegisterControl::read_core_reg(0, core_reg),
+                self.asic.core_count(),
+            ),
+        };
+        let cmd = Command::write_reg(
+            CoreRegisterControl::ADDR,
+            control,
+            Destination::Chip(chip_addr),
+        );
+        self.uart.write_all(&cmd).await.map_err(Error::Io)?;
+        let mut answered = 0;
+        let mut quiet_us = 0;
+        while answered < expected {
+            match self.receive().await? {
+                Some(ResponseType::Reg(r))
+                    if r.chip_addr == chip_addr && r.reg_addr == CoreRegisterValueV2::ADDR =>
+                {
+                    let value = CoreRegisterValueV2(r.reg_value);
+                    answer(value.core_id(), value.data());
+                    answered += 1;
+                    quiet_us = 0;
+                }
+                Some(other) => {
+                    if let Err(resp) = self.pending.push_back(other) {
+                        warn!(
+                            "Dropping {:?}: too many responses while reading core registers",
+                            resp
+                        );
+                    }
+                }
+                None => {
+                    let limit = if answered == 0 {
+                        CORE_READ_TIMEOUT_US
+                    } else {
+                        CORE_READ_GAP_US
+                    };
+                    if quiet_us >= limit {
+                        break;
+                    }
+                    self.delay.delay_us(CORE_READ_POLL_US).await;
+                    quiet_us += CORE_READ_POLL_US;
+                }
+            }
+        }
+        Ok(answered)
+    }
+
+    /// Write `core_reg` to every core of one asic.
+    async fn write_core_register(
+        &mut self,
+        asic_index: usize,
+        core_reg: impl CoreRegister,
+    ) -> Result<(), U::Error, OB::Error, OR::Error> {
+        let chip_addr = (asic_index * self.asic_addr_interval) as u8;
+        let cmd = Command::write_reg(
+            CoreRegisterControl::ADDR,
+            CoreRegisterControl::write_core_reg(0, core_reg),
+            Destination::Chip(chip_addr),
+        );
+        self.uart.write_all(&cmd).await.map_err(Error::Io)
+    }
+
+    /// ## Measure the hash clock of each core of one asic
+    ///
+    /// Starts every core's hash clock counter (`HASH_CLOCK_CTRL` = 1), reads it
+    /// (`HASH_CLOCK_COUNTER`), and stops it again; [`Asic::core_hash_clock_freq`] gives each
+    /// core's frequency, in `freqs[core]`. Needs [`Chain::enable_core_reads`]. Returns how many
+    /// cores answered.
+    pub async fn read_core_hash_clocks(
+        &mut self,
+        asic_index: usize,
+        freqs: &mut [Option<HertzU64>],
+    ) -> Result<usize, U::Error, OB::Error, OR::Error> {
+        self.write_core_register(asic_index, HashClockCtrlV2(1))
+            .await?;
+        self.delay.delay_ms(CORE_MEASURE_DELAY_MS).await;
+        freqs.fill(None);
+        // the counts first, each made a frequency once the chip model is free again
+        let answered = self
+            .read_core_answers(asic_index, None, HashClockCounterV2(0), |core, count| {
+                if let Some(freq) = freqs.get_mut(usize::from(core)) {
+                    *freq = Some(HertzU64::Hz(u64::from(count)));
+                }
+            })
+            .await?;
+        self.write_core_register(asic_index, HashClockCtrlV2(0))
+            .await?;
+        for freq in freqs.iter_mut() {
+            *freq = freq.and_then(|count| self.asic.core_hash_clock_freq(count.to_Hz() as u16));
+        }
+        Ok(answered)
+    }
+
+    /// ## Read a process monitor of each core of one asic
+    ///
+    /// Starts monitor `pm_sel` of every core (`PROCESS_MONITOR_CTRL`), reads its count
+    /// (`PROCESS_MONITOR_DATA`) into `values[core]`, and stops it again. Needs
+    /// [`Chain::enable_core_reads`]. Returns how many cores answered.
+    pub async fn read_core_process_monitors(
+        &mut self,
+        asic_index: usize,
+        pm_sel: ProcessMonitorSelect,
+        values: &mut [Option<u16>],
+    ) -> Result<usize, U::Error, OB::Error, OR::Error> {
+        self.write_core_register(
+            asic_index,
+            ProcessMonitorCtrlV2(ProcessMonitorCtrlV2::start(pm_sel)),
+        )
+        .await?;
+        self.delay.delay_ms(CORE_MEASURE_DELAY_MS).await;
+        let answered = self
+            .read_core_register(asic_index, None, ProcessMonitorDataV2::of(pm_sel), values)
+            .await?;
+        self.write_core_register(asic_index, ProcessMonitorCtrlV2(0))
+            .await?;
+        Ok(answered)
+    }
+
+    /// ## Read the gold ticket count of each core of one asic
+    ///
+    /// Each core's hits at difficulty 1 (`GOLD_TICKET_CNT`) into `values[core]`, those that fail
+    /// the chip's check included and whatever the ticket mask: less the core's nonces received
+    /// ([`Asic::nonce_core`]), its errors. Needs [`Chain::enable_core_reads`]. Returns how many
+    /// cores answered.
+    pub async fn read_core_gold_tickets(
+        &mut self,
+        asic_index: usize,
+        values: &mut [Option<u16>],
+    ) -> Result<usize, U::Error, OB::Error, OR::Error> {
+        self.read_core_register(asic_index, None, GoldTicketCnt(0), values)
+            .await
     }
 
     /// ## Read the hash clock of one asic
@@ -1821,6 +2028,152 @@ mod tests {
         let mut read = SensorRead::new(0, Sensor::DieTemp);
         assert_eq!(chain.sensor_step(&mut read).await.unwrap(), Some(None));
         assert!(chain.uart.1.is_empty());
+    }
+
+    /// A core's 11-byte answer to a core register read: `CORE_RESPONSE` of chip `chip_addr`.
+    fn core_frame(core: u16, data: u16, chip_addr: u8) -> [u8; FRAME_SIZE_VER] {
+        let mut frame = [0xAA, 0x55, 0, 0, 0, 0, chip_addr, 0x40, 0, 0, 0];
+        frame[2..4].copy_from_slice(&core.to_be_bytes());
+        frame[4..6].copy_from_slice(&data.to_be_bytes());
+        frame[10] = (0..0x20)
+            .find(|&crc| {
+                frame[10] = crc;
+                Response::parse_version(&frame, 16).is_ok()
+            })
+            .unwrap();
+        frame
+    }
+
+    #[tokio::test]
+    async fn read_core_register_takes_one_answer_per_core() {
+        // every core of a BM1370 but core 5, with version rolling on
+        let rx: Vec<u8> = (0..128u16)
+            .filter(|&c| c != 5)
+            .flat_map(|c| core_frame(c, 0x100 + c, 0))
+            .collect();
+        let mut chain = chain_with(
+            BM1370::default(),
+            MockUart(rx.into_iter().collect(), Vec::new()),
+        );
+        chain.version_rolling_mask = Some(0x1fff_e000);
+        let mut values = [None; 128];
+        let answered = chain
+            .read_core_register(0, None, GoldTicketCnt(0), &mut values)
+            .await
+            .unwrap();
+        assert_eq!(answered, 127);
+        assert_eq!(values[0], Some(0x100));
+        assert_eq!(values[5], None);
+        assert_eq!(values[127], Some(0x17F));
+        assert_eq!(
+            chain.uart.1,
+            Command::write_reg(0x3C, 0x8000_0A00, Destination::Chip(0))
+        );
+    }
+
+    #[tokio::test]
+    async fn read_core_register_reads_one_core() {
+        let mut chain = chain_with(
+            BM1370::default(),
+            MockUart(core_frame(7, 0xAA55, 0).into_iter().collect(), Vec::new()),
+        );
+        chain.version_rolling_mask = Some(0x1fff_e000);
+        let mut values = [None; 128];
+        let answered = chain
+            .read_core_register(0, Some(7), GoldTicketCnt(0), &mut values)
+            .await
+            .unwrap();
+        assert_eq!((answered, values[7]), (1, Some(0xAA55)));
+        assert_eq!(
+            chain.uart.1,
+            Command::write_reg(0x3C, 0x0007_0A00, Destination::Chip(0))
+        );
+        // no answer: the read gives up
+        assert_eq!(
+            chain
+                .read_core_register(0, Some(7), GoldTicketCnt(0), &mut values)
+                .await
+                .unwrap(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn read_core_hash_clocks_measures_each_core() {
+        let rx: Vec<u8> = (0..128u16).flat_map(|c| core_frame(c, 0x5858, 0)).collect();
+        let mut chain = chain_with(
+            BM1370::default(),
+            MockUart(rx.into_iter().collect(), Vec::new()),
+        );
+        chain.version_rolling_mask = Some(0x1fff_e000);
+        let mut freqs = [None; 128];
+        assert_eq!(
+            chain.read_core_hash_clocks(0, &mut freqs).await.unwrap(),
+            128
+        );
+        assert!(freqs.iter().all(|&f| f == Some(HertzU64::MHz(550))));
+        // core register 3 = 1, the read of core register 4, core register 3 = 0
+        let sent: Vec<u8> = [
+            Command::write_reg(0x3C, 0x8000_8301, Destination::Chip(0)),
+            Command::write_reg(0x3C, 0x8000_0400, Destination::Chip(0)),
+            Command::write_reg(0x3C, 0x8000_8300, Destination::Chip(0)),
+        ]
+        .concat();
+        assert_eq!(chain.uart.1, sent);
+    }
+
+    #[tokio::test]
+    async fn read_core_process_monitors_starts_the_monitor() {
+        let rx: Vec<u8> = (0..128u16).flat_map(|c| core_frame(c, 0x1A0, 0)).collect();
+        let mut chain = chain_with(
+            BM1370::default(),
+            MockUart(rx.into_iter().collect(), Vec::new()),
+        );
+        chain.version_rolling_mask = Some(0x1fff_e000);
+        let mut values = [None; 128];
+        let answered = chain
+            .read_core_process_monitors(0, ProcessMonitorSelect::HVTDelayChain, &mut values)
+            .await
+            .unwrap();
+        assert_eq!((answered, values[64]), (128, Some(0x1A0)));
+        let sent: Vec<u8> = [
+            Command::write_reg(0x3C, 0x8000_8F06, Destination::Chip(0)),
+            Command::write_reg(0x3C, 0x8000_1006, Destination::Chip(0)),
+            Command::write_reg(0x3C, 0x8000_8F00, Destination::Chip(0)),
+        ]
+        .concat();
+        assert_eq!(chain.uart.1, sent);
+    }
+
+    #[tokio::test]
+    async fn enable_core_reads_sets_and_clears_the_gate() {
+        let mut gated = chain_with(
+            BM1370::default(),
+            MockUart(
+                [
+                    reg_frame(0xF000_C100, 0, 0x18),
+                    reg_frame(0xFF0F_C100, 0, 0x18),
+                ]
+                .concat()
+                .into_iter()
+                .collect(),
+                Vec::new(),
+            ),
+        );
+        assert!(gated.enable_core_reads(true).await.unwrap());
+        assert!(gated.enable_core_reads(false).await.unwrap());
+        let sent: Vec<u8> = [
+            Command::read_reg(0x18, Destination::Chip(0)).to_vec(),
+            Command::write_reg(0x18, 0xFF0F_C100, Destination::Chip(0)).to_vec(),
+            Command::read_reg(0x18, Destination::Chip(0)).to_vec(),
+            Command::write_reg(0x18, 0xF000_C100, Destination::Chip(0)).to_vec(),
+        ]
+        .concat();
+        assert_eq!(gated.uart.1, sent);
+        // a chip that does not answer: nothing written
+        let mut silent = chain(&[]);
+        assert!(!silent.enable_core_reads(true).await.unwrap());
+        assert_eq!(silent.uart.1, Command::read_reg(0x18, Destination::Chip(0)));
     }
 
     #[tokio::test]
