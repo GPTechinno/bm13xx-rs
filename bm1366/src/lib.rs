@@ -332,7 +332,9 @@ impl Asic for BM1366 {
 
     /// ## Get a core's hash clock from its `HASH_CLOCK_COUNTER`
     ///
-    /// Its high byte counts the hash clock cycles in 8 periods of the input clock.
+    /// Once the chip is initialised, its high byte counts the hash clock cycles in 8 periods of the
+    /// input clock. From the reset until the init it counts them in 4 periods, as on the BM1368
+    /// and BM1370 (it reads `0x0808` at the 50 MHz reset frequency), so this holds after the init.
     ///
     /// ### Example
     /// ```
