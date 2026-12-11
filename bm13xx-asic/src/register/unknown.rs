@@ -53,7 +53,6 @@ unknown!(AdcCtrl0, 0xB8);
 unknown!(AdcCtrl1, 0xB9);
 unknown!(Pll0ChargePumpProgramming, 0xBC);
 unknown!(Pll0OffsetCalibration, 0xC0);
-unknown!(AutoWorkCfg, 0xC4);
 unknown!(RegC8, 0xC8);
 unknown!(RegCC, 0xCC);
 unknown!(FrequencySweepControl, 0xD0);

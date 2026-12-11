@@ -2,8 +2,11 @@ use crate::core_register::CoreRegister;
 
 /// # Clock Select Ctrl core register (`CLOCK_SELECT_CTRL`)
 ///
-/// Core register numbering of the BM1368 and later, which keep bit 0 alone of a write; the BM1366
-/// keeps none. Reset value 0.
+/// Core register numbering of the BM1368 and later. `CLK_SEL` (2:1) picks the core's hash clock:
+/// 0 PLL0, 1 PLL1, 2 and 3 PLL2 (BM1368, BM1370). A write with `CLK_SEL_MASK` (3) set leaves `CLK_SEL` as
+/// it was and writes the other bits. While [`AutoWorkCfg`](crate::register::AutoWorkCfg) has its
+/// `CLK_SEL` enable set, the chip puts its own `CLK_SEL` back on every core within a second. The
+/// BM1366 keeps nothing of a write. Reset value 0.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct ClockSelectCtrl(pub u8);
 impl_boilerplate_for_core_reg!(ClockSelectCtrl);

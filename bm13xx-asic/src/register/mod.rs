@@ -29,6 +29,7 @@ macro_rules! impl_boilerplate_for {
 }
 
 mod analog_mux;
+mod auto_work_cfg;
 mod chip_identification;
 mod chip_nonce_offset;
 mod clock_order;
@@ -60,6 +61,7 @@ mod uart_relay;
 mod unknown;
 
 pub use analog_mux::{AnalogMuxControl, AnalogMuxControlV2};
+pub use auto_work_cfg::AutoWorkCfg;
 pub use chip_identification::ChipIdentification;
 pub use chip_nonce_offset::{ChipNonceOffset, ChipNonceOffsetV2};
 pub use clock_order::{
@@ -94,7 +96,7 @@ pub use ticket_mask::{TicketMask, TicketMask2};
 pub use timeout::TimeOut;
 pub use uart_relay::UARTRelay;
 pub use unknown::{
-    AdcCtrl0, AdcCtrl1, AutoWorkCfg, CoreNumber, Domain0GotNonceCounter, Domain1GotNonceCounter,
+    AdcCtrl0, AdcCtrl1, CoreNumber, Domain0GotNonceCounter, Domain1GotNonceCounter,
     Domain2GotNonceCounter, Domain3GotNonceCounter, Domain4GotNonceCounter, Domain5GotNonceCounter,
     Domain6GotNonceCounter, Domain7GotNonceCounter, FrequencySweepControl, GotNonceCounter,
     NtickNonceCounter, Pll0ChargePumpProgramming, Pll0OffsetCalibration, Reg34, RegAC, RegB0,
