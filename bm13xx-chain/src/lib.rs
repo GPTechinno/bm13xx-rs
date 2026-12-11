@@ -623,16 +623,25 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
         Ok(answered)
     }
 
-    /// Write `core_reg` to every core of one asic.
-    async fn write_core_register(
+    /// ## Write a core register of the cores of one asic
+    ///
+    /// Writes `core_reg` to every core of the chip (`core` `None`) or to core `core` alone. The
+    /// write to one core sets, for example, a core's `CLOCK_SELECT_CTRL`; the chip's
+    /// `AUTO_WORK_CFG` puts its own `CLK_SEL` back on every core while its `CLK_SEL` enable is set.
+    pub async fn write_core_register(
         &mut self,
         asic_index: usize,
+        core: Option<u16>,
         core_reg: impl CoreRegister,
     ) -> Result<(), U::Error, OB::Error, OR::Error> {
         let chip_addr = (asic_index * self.asic_addr_interval) as u8;
+        let control = match core {
+            Some(core) => CoreRegisterControl::write_one_core_reg(core, core_reg),
+            None => CoreRegisterControl::write_core_reg(0, core_reg),
+        };
         let cmd = Command::write_reg(
             CoreRegisterControl::ADDR,
-            CoreRegisterControl::write_core_reg(0, core_reg),
+            control,
             Destination::Chip(chip_addr),
         );
         self.uart.write_all(&cmd).await.map_err(Error::Io)
@@ -649,7 +658,7 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
         asic_index: usize,
         freqs: &mut [Option<HertzU64>],
     ) -> Result<usize, U::Error, OB::Error, OR::Error> {
-        self.write_core_register(asic_index, HashClockCtrlV2(1))
+        self.write_core_register(asic_index, None, HashClockCtrlV2(1))
             .await?;
         self.delay.delay_ms(CORE_MEASURE_DELAY_MS).await;
         freqs.fill(None);
@@ -661,7 +670,7 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
                 }
             })
             .await?;
-        self.write_core_register(asic_index, HashClockCtrlV2(0))
+        self.write_core_register(asic_index, None, HashClockCtrlV2(0))
             .await?;
         for freq in freqs.iter_mut() {
             *freq = freq.and_then(|count| self.asic.core_hash_clock_freq(count.to_Hz() as u16));
@@ -682,6 +691,7 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
     ) -> Result<usize, U::Error, OB::Error, OR::Error> {
         self.write_core_register(
             asic_index,
+            None,
             ProcessMonitorCtrlV2(ProcessMonitorCtrlV2::start(pm_sel)),
         )
         .await?;
@@ -689,7 +699,7 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
         let answered = self
             .read_core_register(asic_index, None, ProcessMonitorDataV2::of(pm_sel), values)
             .await?;
-        self.write_core_register(asic_index, ProcessMonitorCtrlV2(0))
+        self.write_core_register(asic_index, None, ProcessMonitorCtrlV2(0))
             .await?;
         Ok(answered)
     }
