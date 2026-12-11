@@ -163,6 +163,18 @@ impl BM1370 {
         }
     }
 
+    /// Write the shadow `AdcCtrl1` value back to the chips of `dest`, after an ADC reading.
+    fn adc_ctrl1_back(&self, dest: Destination) -> SensorStep {
+        SensorStep::Write(CmdDelay {
+            cmd: Command::write_reg(
+                AdcCtrl1::ADDR,
+                *self.registers.get(&AdcCtrl1::ADDR).unwrap(),
+                dest,
+            ),
+            delay_ms: 0,
+        })
+    }
+
     /// Write the shadow `AdcCtrl1` value (its reset value) to all chips.
     fn write_adc_ctrl1(&self) -> CmdDelay {
         CmdDelay {
@@ -1609,7 +1621,12 @@ impl Asic for BM1370 {
     /// ## Supply voltage reading command list
     ///
     /// One of the four sense channels (0 to 3) through the ADC: four set-up writes, then ten
-    /// conversions 60 ms apart, each read in `ADC_VOLTAGE_DATAOUT` (`0xBD`).
+    /// conversions 60 ms apart, each read in `ADC_VOLTAGE_DATAOUT` (`0xBD`), and `AdcCtrl1` (`0xB9`)
+    /// written back to its value from the init.
+    ///
+    /// The chip's core supply is split into four tiers in series, one per hash domain: channel
+    /// `d` reads the tier of hash domain `d`. A hash domain run slower takes a larger share of
+    /// the supply from the three others.
     ///
     /// ### Example
     /// ```
@@ -1630,13 +1647,25 @@ impl Asic for BM1370 {
     /// assert_eq!(bm1370.supply_voltage_next(dest, 4), None);
     /// let samples = [0x8000_6000u32; SUPPLY_CONVERSIONS];
     /// assert_eq!(bm1370.supply_voltage_mv(0, &samples), Some(500.0));
+    ///
+    /// // the last step writes AdcCtrl1 back
+    /// let mut last = None;
+    /// while let Some(step) = bm1370.supply_voltage_next(dest, 1) {
+    ///     last = Some(step);
+    /// }
+    /// let Some(SensorStep::Write(cmd)) = last else { panic!() };
+    /// assert_eq!(cmd.cmd[5..10], [0xB9, 0x00, 0x00, 0x44, 0x80]);
     /// ```
     fn supply_voltage_next(&mut self, dest: Destination, channel: u8) -> Option<SensorStep> {
         let step = match self.seq_step {
             SequenceStep::SupplyVoltage(step) => step,
             _ => 0,
         };
-        let out = SUPPLY_ADC.step(step, dest, channel);
+        let out = SUPPLY_ADC.step(step, dest, channel).or_else(|| {
+            // once, after the last conversion
+            (step > 0 && SUPPLY_ADC.step(step - 1, dest, channel).is_some())
+                .then(|| self.adc_ctrl1_back(dest))
+        });
         self.seq_step = if out.is_some() {
             SequenceStep::SupplyVoltage(step + 1)
         } else {
@@ -1651,7 +1680,8 @@ impl Asic for BM1370 {
 
     /// ## Die temperature reading command list
     ///
-    /// Through the ADC: two series of 21 conversions read in `ADC_VOLTAGE_DATAOUT` (`0xBD`).
+    /// Through the ADC: two series of 21 conversions read in `ADC_VOLTAGE_DATAOUT` (`0xBD`), then
+    /// `AdcCtrl1` (`0xB9`) written back to its value from the init.
     ///
     /// ### Example
     /// ```
@@ -1672,7 +1702,8 @@ impl Asic for BM1370 {
     ///         }
     ///     }
     /// }
-    /// assert_eq!((writes, reads), (3 + 21 * 2 + 4 + 21 * 2, 42));
+    /// // AdcCtrl1 written back at the end
+    /// assert_eq!((writes, reads), (3 + 21 * 2 + 4 + 21 * 2 + 1, 42));
     /// // a = 8000, b = 8100
     /// let mut samples = [8000u32; 42];
     /// for s in samples[21..].iter_mut() {
@@ -1730,6 +1761,8 @@ impl Asic for BM1370 {
             write(addr, value, if step + 1 == b_setup_end { 20 } else { 0 })
         } else if step < b_end {
             conversion(step - b_setup_end, 0x23AC_E00D)
+        } else if step == b_end {
+            self.adc_ctrl1_back(dest)
         } else {
             self.seq_step = SequenceStep::None;
             return None;

@@ -2015,8 +2015,9 @@ mod tests {
                 }
             }
         };
-        // 3 + 4 set-up writes and 2 x 21 conversions of a start, a write and a read, then the end
-        assert_eq!(steps, 3 + 21 * 3 + 4 + 21 * 3 + 1);
+        // 3 + 4 set-up writes, 2 x 21 conversions of a start, a write and a read, AdcCtrl1 written
+        // back, then the end
+        assert_eq!(steps, 3 + 21 * 3 + 4 + 21 * 3 + 1 + 1);
         assert!((celsius.unwrap() - (16334.0 * 0.0309 - 769.25)).abs() < 0.001);
         // every nonce, in order: one per command sent
         assert_eq!(nonces, (0..steps - 1).collect::<Vec<u32>>());
