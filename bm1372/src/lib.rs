@@ -17,6 +17,8 @@ pub const BM1372_CHIP_ID: u16 = 0x1372;
 pub const BM1373_CHIP_ID: u16 = 0x1373;
 pub const BM1372_CORE_CNT: usize = 432;
 pub const BM1372_SMALL_CORE_CNT: usize = 6904;
+/// The cores with fewer small cores than the others, as (core, its small cores).
+pub const BM1372_SHORT_CORES: [(usize, usize); 2] = [(26, 12), (431, 12)];
 pub const BM1372_CORE_SMALL_CORE_CNT: usize = 16;
 pub const BM1372_DOMAIN_CNT: usize = 8;
 pub const BM1372_PLL_CNT: usize = 3;
@@ -383,6 +385,22 @@ impl Asic for BM1372 {
     /// ```
     fn small_core_count(&self) -> usize {
         self.sha.small_core_count()
+    }
+
+    /// ## Get the Cores with fewer Small Cores
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1372::{BM1372, BM1372_SHORT_CORES};
+    /// use bm13xx_asic::Asic;
+    ///
+    /// let bm1372 = BM1372::default();
+    /// assert_eq!(bm1372.short_cores(), &BM1372_SHORT_CORES);
+    /// let small_cores: usize = (0..bm1372.core_count()).map(|c| bm1372.small_cores_of(c)).sum();
+    /// assert_eq!(small_cores, bm1372.small_core_count());
+    /// ```
+    fn short_cores(&self) -> &'static [(usize, usize)] {
+        &BM1372_SHORT_CORES
     }
 
     fn cno_interval(&self) -> usize {

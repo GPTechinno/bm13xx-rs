@@ -73,6 +73,19 @@ pub trait Asic {
     fn core_count(&self) -> usize;
     fn core_small_core_count(&self) -> usize;
     fn small_core_count(&self) -> usize;
+    /// The cores that have fewer small cores than `core_small_core_count()`, as (core, its small
+    /// cores): `small_core_count()` is `core_count()` × `core_small_core_count()` less what they
+    /// lack. A core finds nonces in proportion to its small cores.
+    fn short_cores(&self) -> &'static [(usize, usize)] {
+        &[]
+    }
+    /// The small cores of core `core`.
+    fn small_cores_of(&self, core: usize) -> usize {
+        self.short_cores()
+            .iter()
+            .find(|&&(c, _)| c == core)
+            .map_or(self.core_small_core_count(), |&(_, n)| n)
+    }
     fn cno_interval(&self) -> usize;
     fn cno_bits(&self) -> u32;
     fn hash_freq(&self) -> HertzU64;

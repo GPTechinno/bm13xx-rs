@@ -14,6 +14,8 @@ use heapless::index_map::FnvIndexMap;
 pub const BM1370_CHIP_ID: u16 = 0x1370;
 pub const BM1370_CORE_CNT: usize = 128;
 pub const BM1370_SMALL_CORE_CNT: usize = 2040;
+/// The cores with fewer small cores than the others, as (core, its small cores).
+pub const BM1370_SHORT_CORES: [(usize, usize); 2] = [(15, 12), (127, 12)];
 pub const BM1370_CORE_SMALL_CORE_CNT: usize = 16;
 pub const BM1370_DOMAIN_CNT: usize = 4;
 pub const BM1370_PLL_CNT: usize = 4;
@@ -658,6 +660,22 @@ impl Asic for BM1370 {
     /// ```
     fn small_core_count(&self) -> usize {
         self.sha.small_core_count()
+    }
+
+    /// ## Get the Cores with fewer Small Cores
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1370::{BM1370, BM1370_SHORT_CORES};
+    /// use bm13xx_asic::Asic;
+    ///
+    /// let bm1370 = BM1370::default();
+    /// assert_eq!(bm1370.short_cores(), &BM1370_SHORT_CORES);
+    /// let small_cores: usize = (0..bm1370.core_count()).map(|c| bm1370.small_cores_of(c)).sum();
+    /// assert_eq!(small_cores, bm1370.small_core_count());
+    /// ```
+    fn short_cores(&self) -> &'static [(usize, usize)] {
+        &BM1370_SHORT_CORES
     }
 
     fn cno_interval(&self) -> usize {
