@@ -21,6 +21,10 @@ let mut chain = Chain::enumerate(BM1372::default(), uart, busy, reset, delay).aw
 chain.init(256).await?;
 ```
 
+With the `model` feature, `bm1372::model::Bm1372` and `bm1372::model::Bm1373` are the models of the
+chip under its two identities for [`bm13xx-model`](https://crates.io/crates/bm13xx-model): a chain of
+them for an emulator or the tests of a driver.
+
 Part of the [`bm13xx-rs`](https://github.com/GPTechinno/bm13xx-rs) workspace.
 
 ## License

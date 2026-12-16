@@ -9,6 +9,7 @@ members = [
   "bm1397",
   "bm13xx-asic",
   "bm13xx-chain",
+  "bm13xx-model",
   "bm13xx-protocol",
 ]
 

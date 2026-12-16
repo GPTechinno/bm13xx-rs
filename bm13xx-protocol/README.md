@@ -11,7 +11,8 @@ UART protocol of the Bitmain BM13xx Bitcoin mining ASICs, `no_std` and without a
 - command frames with their CRC: register reads and writes (to one chip or all), chip addressing,
   chain inactive, jobs with midstates or with a full block header (version rolling);
 - response parsing: register values and nonces, with the job ID, the small core ID, the rolled
-  version bits and the extra zero bits of the share's hash.
+  version bits and the extra zero bits of the share's hash;
+- the chips' side, for models of them: command frame parsing and response frames.
 
 It is the lowest layer of the [`bm13xx-rs`](https://github.com/GPTechinno/bm13xx-rs) workspace:
 the chip crates build their commands with it and [`bm13xx-chain`](https://crates.io/crates/bm13xx-chain)

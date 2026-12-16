@@ -9,4 +9,4 @@ mod error;
 pub mod command;
 pub mod response;
 
-pub use self::error::{Error, Result};
+pub use self::error::{CommandError, Error, Result};

@@ -23,6 +23,10 @@ chain.init(256).await?;
 
 [BM1397 documentation](https://github.com/skot/BM1397/blob/master/bm1397.md).
 
+With the `model` feature, `bm1397::model::Bm1397` is the model of the chip for
+[`bm13xx-model`](https://crates.io/crates/bm13xx-model): a chain of them for an emulator or the tests of a
+driver.
+
 Part of the [`bm13xx-rs`](https://github.com/GPTechinno/bm13xx-rs) workspace.
 
 ## License

@@ -12,6 +12,7 @@ version = "0.5.1"
 
 [dependencies]
 "bm13xx-asic" = { path = "../bm13xx-asic", version = "0.5.3" }
+"bm13xx-model" = { path = "../bm13xx-model", version = "0.5.0", optional = true }
 "bm13xx-protocol" = { path = "../bm13xx-protocol", version = "0.5.0" }
 
 defmt = { workspace = true, optional = true }
@@ -20,6 +21,8 @@ heapless = { workspace = true }
 log = { workspace = true, optional = true }
 
 [features]
+# the model of the chip, for emulators and driver tests
+model = ["dep:bm13xx-model"]
 defmt = [
     "dep:defmt",
     "bm13xx-asic/defmt",

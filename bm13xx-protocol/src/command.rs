@@ -3,6 +3,7 @@
 use heapless::Vec;
 
 use crate::crc::{crc16, crc5};
+use crate::CommandError;
 
 /// Some command can be send to All chip in the chain or to a specific one
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,6 +11,58 @@ use crate::crc::{crc16, crc5};
 pub enum Destination {
     All,
     Chip(u8),
+}
+
+/// The job frame a chip takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum JobFormat {
+    /// Midstates computed by the host ([`Command::job_midstate`]).
+    Midstate,
+    /// The block header, the chip rolling the version ([`Command::job_header`]).
+    Header,
+}
+
+/// A job with midstates, as [`Command::job_midstate`] sends it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct MidstateJob {
+    pub job_id: u8,
+    pub n_bits: u32,
+    pub n_time: u32,
+    pub merkle_root_end: u32,
+    pub midstates: Vec<[u8; 32], 4>,
+}
+
+/// A job with the block header, as [`Command::job_header`] sends it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct HeaderJob {
+    pub job_id: u8,
+    pub n_bits: u32,
+    pub n_time: u32,
+    pub full_merkle_root: [u8; 32],
+    pub prev_block_header_hash: [u8; 32],
+    pub version: u32,
+}
+
+/// A command frame, as a chip receives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum CommandType {
+    ChainInactive,
+    SetChipAddr(u8),
+    ReadReg {
+        reg_addr: u8,
+        dest: Destination,
+    },
+    WriteReg {
+        reg_addr: u8,
+        reg_val: u32,
+        dest: Destination,
+    },
+    JobMidstate(MidstateJob),
+    JobHeader(HeaderJob),
 }
 
 #[derive(Debug, PartialEq)]
@@ -297,5 +350,272 @@ impl Command {
         let crc = crc16(&data[2..86]);
         data[86..88].clone_from_slice(&crc.to_be_bytes());
         data
+    }
+
+    /// Bytes of a job frame with the block header.
+    const JOB_HEADER_LEN: usize = 88;
+    /// Most midstates a job frame carries on the line.
+    const JOB_MIDSTATE_MAX: usize = 8;
+
+    /// # Length of a Command frame
+    ///
+    /// The number of bytes of the frame `data` begins with, for a receiver to cut the frames out
+    /// of the bytes of the CI signal. A job frame with one midstate and one with the block header
+    /// begin alike: `job_format` tells which the chip takes.
+    ///
+    /// A job with midstates is as long as its midstate count says, up to 8 midstates.
+    ///
+    /// ## Return
+    /// - `Err(CommandError::InvalidPreamble)` if its first 2 bytes are not `[0x55, 0xAA]`.
+    /// - `Err(CommandError::UnknownCommand)` if the header byte names no command.
+    /// - `Err(CommandError::InvalidLength)` if the length byte is not the command's.
+    /// - `Ok(None)` while `data` is too short to tell.
+    /// - `Ok(Some(len))` with the length of the frame.
+    ///
+    /// ## Example
+    /// ```
+    /// use bm13xx_protocol::command::{Command, Destination, JobFormat};
+    /// use bm13xx_protocol::CommandError;
+    ///
+    /// let cmd = Command::write_reg(0x14, 0x0000_00ff, Destination::All);
+    /// assert_eq!(Command::frame_len(&cmd, JobFormat::Header), Ok(Some(11)));
+    /// assert_eq!(Command::frame_len(&cmd[..4], JobFormat::Header), Ok(Some(11)));
+    /// assert_eq!(Command::frame_len(&cmd[..3], JobFormat::Header), Ok(None));
+    /// assert_eq!(Command::frame_len(&Command::chain_inactive(), JobFormat::Header), Ok(Some(7)));
+    ///
+    /// // the header job and the job with one midstate begin with the same bytes
+    /// let job = [0x55, 0xAA, 0x21, 0x36, 0xA8, 0x01];
+    /// assert_eq!(Command::frame_len(&job, JobFormat::Header), Ok(Some(88)));
+    /// assert_eq!(Command::frame_len(&job, JobFormat::Midstate), Ok(Some(56)));
+    /// // the header job with its true length
+    /// assert_eq!(Command::frame_len(&[0x55, 0xAA, 0x21, 0x56], JobFormat::Header), Ok(Some(88)));
+    /// // 4 midstates
+    /// let job = [0x55, 0xAA, 0x21, 0x96, 0x00, 0x04];
+    /// assert_eq!(Command::frame_len(&job[..5], JobFormat::Midstate), Ok(None));
+    /// assert_eq!(Command::frame_len(&job, JobFormat::Midstate), Ok(Some(152)));
+    /// // 8 midstates
+    /// let job = [0x55, 0xAA, 0x21, 0xFF, 0x00, 0x08];
+    /// assert_eq!(Command::frame_len(&job, JobFormat::Midstate), Ok(Some(280)));
+    ///
+    /// assert_eq!(Command::frame_len(&[0x55, 0x00], JobFormat::Header), Err(CommandError::InvalidPreamble));
+    /// assert_eq!(Command::frame_len(&[0xAA], JobFormat::Header), Err(CommandError::InvalidPreamble));
+    /// assert_eq!(
+    ///     Command::frame_len(&[0x55, 0xAA, 0x47, 0x05], JobFormat::Header),
+    ///     Err(CommandError::UnknownCommand(0x47))
+    /// );
+    /// assert_eq!(
+    ///     Command::frame_len(&[0x55, 0xAA, 0x41, 0x05], JobFormat::Header),
+    ///     Err(CommandError::InvalidLength)
+    /// );
+    /// ```
+    pub fn frame_len(data: &[u8], job_format: JobFormat) -> Result<Option<usize>, CommandError> {
+        if data.first().is_some_and(|&b| b != 0x55) || data.get(1).is_some_and(|&b| b != 0xAA) {
+            return Err(CommandError::InvalidPreamble);
+        }
+        let (Some(&header), Some(&len)) = (data.get(2), data.get(3)) else {
+            return Ok(None);
+        };
+        let expected_len = match header {
+            Self::CMD_SEND_JOB => match job_format {
+                JobFormat::Header => {
+                    // the length byte counts either the bytes after the preamble, or these less
+                    // the previous block header hash
+                    if usize::from(len) != Self::JOB_HEADER_LEN - 2
+                        && usize::from(len) != Self::JOB_HEADER_LEN - 2 - 32
+                    {
+                        return Err(CommandError::InvalidLength);
+                    }
+                    return Ok(Some(Self::JOB_HEADER_LEN));
+                }
+                JobFormat::Midstate => {
+                    let Some(&cnt) = data.get(5) else {
+                        return Ok(None);
+                    };
+                    let cnt = usize::from(cnt);
+                    if cnt == 0 || cnt > Self::JOB_MIDSTATE_MAX {
+                        return Err(CommandError::InvalidLength);
+                    }
+                    // the length byte holds at most 255
+                    if usize::from(len) != (22 + 32 * cnt).min(0xFF) {
+                        return Err(CommandError::InvalidLength);
+                    }
+                    return Ok(Some(24 + 32 * cnt));
+                }
+            },
+            Self::CMD_SET_CHIP_ADDR => 5,
+            h if h == Self::CMD_CHAIN_INACTIVE + Self::CMD_ALL_CHIP => 5,
+            h if h & !Self::CMD_ALL_CHIP == Self::CMD_READ_REGISTER => 5,
+            h if h & !Self::CMD_ALL_CHIP == Self::CMD_WRITE_REGISTER => 9,
+            h => return Err(CommandError::UnknownCommand(h)),
+        };
+        if len != expected_len {
+            return Err(CommandError::InvalidLength);
+        }
+        Ok(Some(usize::from(len) + 2))
+    }
+
+    /// # Parse Command
+    ///
+    /// Parse the raw bytes of one frame from the CI signal of a BM13xx: what a chip does with the
+    /// frames the other functions here build.
+    ///
+    /// `data` must be the whole frame, as long as [`Command::frame_len`] says. `job_format` tells
+    /// which job frame the chip takes, and `core_small_core_cnt` how a job with midstates carries
+    /// its job ID.
+    ///
+    /// ## Return
+    /// - `Err(CommandError::InvalidPreamble)` if its first 2 bytes are not `[0x55, 0xAA]`.
+    /// - `Err(CommandError::UnknownCommand)` if the header byte names no command.
+    /// - `Err(CommandError::InvalidLength)` if the frame is not as long as its command.
+    /// - `Err(CommandError::InvalidCrc)` if the CRC5 of a command is not valid.
+    /// - `Err(CommandError::InvalidCrc16)` if the CRC16 of a job is not valid.
+    /// - `Err(CommandError::UnsupportedMidstateCnt)` if a job has more than 4 midstates.
+    /// - `Ok(command)` with the [`CommandType`].
+    ///
+    /// ## Example
+    /// ```
+    /// use bm13xx_protocol::command::{Command, CommandType, Destination, HeaderJob, JobFormat};
+    /// use bm13xx_protocol::CommandError;
+    /// use heapless::Vec;
+    ///
+    /// let parse = |data: &[u8]| Command::parse(data, JobFormat::Header, 8);
+    ///
+    /// assert_eq!(parse(&Command::chain_inactive()), Ok(CommandType::ChainInactive));
+    /// assert_eq!(parse(&Command::set_chip_addr(0x04)), Ok(CommandType::SetChipAddr(0x04)));
+    /// assert_eq!(
+    ///     parse(&Command::read_reg(0x00, Destination::All)),
+    ///     Ok(CommandType::ReadReg { reg_addr: 0x00, dest: Destination::All })
+    /// );
+    /// assert_eq!(
+    ///     parse(&Command::write_reg(0x08, 0x40A0_0241, Destination::Chip(0x40))),
+    ///     Ok(CommandType::WriteReg {
+    ///         reg_addr: 0x08,
+    ///         reg_val: 0x40A0_0241,
+    ///         dest: Destination::Chip(0x40)
+    ///     })
+    /// );
+    ///
+    /// let job = HeaderJob {
+    ///     job_id: 21,
+    ///     n_bits: 0x1704_2450,
+    ///     n_time: 0x6570_de83,
+    ///     full_merkle_root: [0x74; 32],
+    ///     prev_block_header_hash: [0x38; 32],
+    ///     version: 0x2000_0000,
+    /// };
+    /// let frame = Command::job_header(
+    ///     job.job_id,
+    ///     job.n_bits,
+    ///     job.n_time,
+    ///     job.full_merkle_root,
+    ///     job.prev_block_header_hash,
+    ///     job.version,
+    /// );
+    /// assert_eq!(parse(&frame), Ok(CommandType::JobHeader(job)));
+    ///
+    /// let mut midstates: Vec<[u8; 32], 4> = Vec::new();
+    /// midstates.push([0xDE; 32]);
+    /// midstates.push([0xAE; 32]);
+    /// let frame = Command::job_midstate(5, 0x1707_9E15, 0x638E_3275, 0x706A_B3A2, midstates.clone(), 4);
+    /// match Command::parse(&frame, JobFormat::Midstate, 4) {
+    ///     Ok(CommandType::JobMidstate(job)) => {
+    ///         assert_eq!(job.job_id, 5);
+    ///         assert_eq!(job.n_bits, 0x1707_9E15);
+    ///         assert_eq!(job.n_time, 0x638E_3275);
+    ///         assert_eq!(job.merkle_root_end, 0x706A_B3A2);
+    ///         assert_eq!(job.midstates, midstates);
+    ///     }
+    ///     _ => panic!(),
+    /// }
+    ///
+    /// // CommandError::InvalidCrc
+    /// let mut cmd = Command::set_chip_addr(0x04);
+    /// cmd[6] ^= 0x01;
+    /// assert!(matches!(parse(&cmd), Err(CommandError::InvalidCrc { .. })));
+    /// // CommandError::InvalidCrc16
+    /// let mut frame = Command::job_header(1, 0, 0, [0; 32], [0; 32], 0);
+    /// frame[87] ^= 0x01;
+    /// assert!(matches!(parse(&frame), Err(CommandError::InvalidCrc16 { .. })));
+    /// // CommandError::InvalidLength
+    /// assert_eq!(parse(&Command::chain_inactive()[..6]), Err(CommandError::InvalidLength));
+    /// ```
+    pub fn parse(
+        data: &[u8],
+        job_format: JobFormat,
+        core_small_core_cnt: usize,
+    ) -> Result<CommandType, CommandError> {
+        if Self::frame_len(data, job_format)? != Some(data.len()) {
+            return Err(CommandError::InvalidLength);
+        }
+        let header = data[2];
+        if header == Self::CMD_SEND_JOB {
+            let (payload, crc) = data.split_at(data.len() - 2);
+            let expected = crc16(&payload[2..]);
+            let actual = u16::from_be_bytes([crc[0], crc[1]]);
+            if expected != actual {
+                return Err(CommandError::InvalidCrc16 { expected, actual });
+            }
+            let word = |pos: usize| u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap());
+            return Ok(match job_format {
+                JobFormat::Header => {
+                    let mut full_merkle_root: [u8; 32] = data[18..50].try_into().unwrap();
+                    full_merkle_root.chunks_exact_mut(4).for_each(|chunk| {
+                        chunk.reverse();
+                    });
+                    let mut prev_block_header_hash: [u8; 32] = data[50..82].try_into().unwrap();
+                    prev_block_header_hash
+                        .chunks_exact_mut(4)
+                        .for_each(|chunk| {
+                            chunk.reverse();
+                        });
+                    CommandType::JobHeader(HeaderJob {
+                        job_id: data[4] >> 3,
+                        n_bits: word(10),
+                        n_time: word(14),
+                        full_merkle_root,
+                        prev_block_header_hash,
+                        version: word(82),
+                    })
+                }
+                JobFormat::Midstate => {
+                    let mut midstates = Vec::new();
+                    for midstate in payload[22..].chunks_exact(32) {
+                        midstates
+                            .push(midstate.try_into().unwrap())
+                            .map_err(|_| CommandError::UnsupportedMidstateCnt)?;
+                    }
+                    CommandType::JobMidstate(MidstateJob {
+                        job_id: data[4] >> if core_small_core_cnt > 5 { 3 } else { 2 },
+                        n_bits: word(10),
+                        n_time: word(14),
+                        merkle_root_end: word(18),
+                        midstates,
+                    })
+                }
+            });
+        }
+        let expected = crc5(&data[2..data.len() - 1]);
+        let actual = data[data.len() - 1];
+        if expected != actual {
+            return Err(CommandError::InvalidCrc { expected, actual });
+        }
+        let dest = if header & Self::CMD_ALL_CHIP != 0 {
+            Destination::All
+        } else {
+            Destination::Chip(data[4])
+        };
+        Ok(match header & !Self::CMD_ALL_CHIP {
+            Self::CMD_SET_CHIP_ADDR => CommandType::SetChipAddr(data[4]),
+            Self::CMD_READ_REGISTER => CommandType::ReadReg {
+                reg_addr: data[5],
+                dest,
+            },
+            Self::CMD_WRITE_REGISTER => CommandType::WriteReg {
+                reg_addr: data[5],
+                reg_val: u32::from_be_bytes(data[6..10].try_into().unwrap()),
+                dest,
+            },
+            _ => CommandType::ChainInactive,
+        })
     }
 }

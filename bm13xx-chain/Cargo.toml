@@ -39,8 +39,13 @@ defmt = [
 ]
 
 [dev-dependencies]
-bm1366 = { path = "../bm1366" }
-bm1370 = { path = "../bm1370" }
+bm1362 = { path = "../bm1362", features = ["model"] }
+bm1366 = { path = "../bm1366", features = ["model"] }
+bm1368 = { path = "../bm1368", features = ["model"] }
+bm1370 = { path = "../bm1370", features = ["model"] }
+bm1372 = { path = "../bm1372", features = ["model"] }
+bm1397 = { path = "../bm1397", features = ["model"] }
+bm13xx-model = { path = "../bm13xx-model" }
 sha2 = { workspace = true }
 
 embedded-io = { version = "0.7", features = ["std"] }

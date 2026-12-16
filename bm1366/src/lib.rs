@@ -2,6 +2,8 @@
 
 #![no_std]
 pub(crate) mod fmt;
+#[cfg(feature = "model")]
+pub mod model;
 
 use bm13xx_asic::{core_register::*, register::*, Asic, CmdDelay, SequenceStep};
 use bm13xx_protocol::command::{Command, Destination};

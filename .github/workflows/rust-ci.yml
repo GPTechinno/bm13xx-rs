@@ -39,5 +39,7 @@ jobs:
         run: cargo clippy --verbose --workspace --features log -- -D warnings
       - name: Clippy defmt
         run: cargo clippy --verbose --workspace --features defmt -- -D warnings
+      - name: Clippy model
+        run: cargo clippy --verbose --workspace --all-targets --features bm1362/model,bm1366/model,bm1368/model,bm1370/model,bm1372/model,bm1397/model -- -D warnings
       # - name: Audit
       #   run: cargo audit
