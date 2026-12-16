@@ -1446,7 +1446,7 @@ impl Asic for BM1370 {
                         self.plls[BM1370_PLL_ID_HASH].parameter_to_write(),
                         Destination::All,
                     ),
-                    delay_ms: if freq > HertzU64::MHz(550) { 2700 } else { 400 },
+                    delay_ms: 400,
                 })
             }
             _ => {
