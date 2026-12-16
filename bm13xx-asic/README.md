@@ -9,8 +9,7 @@
 Common ground of the Bitmain BM13xx Bitcoin mining ASIC drivers, `no_std`:
 
 - register and core register types, with their fields;
-- PLL settings, core topology, hash counting number and supply voltage
-  conversions;
+- PLL settings, core topology and the hash counting number;
 - the `Asic` trait every chip crate implements.
 
 The chips do no I/O: each operation is a sequence of commands, given one by one with the delay to

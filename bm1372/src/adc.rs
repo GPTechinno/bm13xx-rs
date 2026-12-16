@@ -4,7 +4,7 @@
 //! `ADC_VOLTAGE_DATAOUT` (`0xBD`): bit 31 data ready, DV0 in bits 14:0. Four sense channels are
 //! multiplexed (selectors 1, 2, 4 and 5); which rail each one senses is not known.
 
-use crate::{
+use bm13xx_asic::{
     register::{AdcCtrl0, AdcCtrl1},
     CmdDelay, SensorStep,
 };
@@ -33,6 +33,14 @@ pub struct SupplyAdc {
     pub scale_mv: f32,
 }
 
+/// Supply voltage reading settings of the chip.
+pub const SUPPLY_ADC: SupplyAdc = SupplyAdc {
+    ctrl0_setup: 0x230C_000D,
+    ctrl1: 0x3F01_4081,
+    ctrl0_start: 0x232C_000D,
+    scale_mv: 600.0,
+};
+
 impl SupplyAdc {
     /// ## Step `step` of the reading of `channel` (0 to 3) for chip `dest`
     ///
@@ -42,18 +50,18 @@ impl SupplyAdc {
     /// ### Example
     ///
     /// ```
-    /// use bm13xx_asic::{adc::{SupplyAdc, SUPPLY_CONVERSIONS}, SensorStep};
+    /// use bm1372::adc::{SUPPLY_ADC, SUPPLY_CONVERSIONS};
+    /// use bm13xx_asic::SensorStep;
     /// use bm13xx_protocol::command::Destination;
     ///
-    /// let adc = SupplyAdc { ctrl0_setup: 0x230C_030D, ctrl1: 0x3F01_4381, ctrl0_start: 0x232C_030D, scale_mv: 1000.0 };
     /// let dest = Destination::Chip(0);
-    /// let steps: Vec<SensorStep> = (0..).map_while(|i| adc.step(i, dest, 2)).collect();
+    /// let steps: Vec<SensorStep> = (0..).map_while(|i| SUPPLY_ADC.step(i, dest, 2)).collect();
     /// assert_eq!(steps.len(), 4 + 2 * SUPPLY_CONVERSIONS);
-    /// // channel 2 is selector 4: ADC_CTRL0 = 0x230C_030D | 4 << 13
+    /// // channel 2 is selector 4: ADC_CTRL0 = 0x230C_000D | 4 << 13
     /// let SensorStep::Write(setup) = &steps[0] else { panic!() };
-    /// assert_eq!(setup.cmd[5..10], [0xB8, 0x23, 0x0C, 0x83, 0x0D]);
+    /// assert_eq!(setup.cmd[5..10], [0xB8, 0x23, 0x0C, 0x80, 0x0D]);
     /// assert_eq!(steps[5], SensorStep::Read { reg_addr: 0xBD, delay_ms: 0 });
-    /// assert_eq!(adc.step(0, dest, 4), None);
+    /// assert_eq!(SUPPLY_ADC.step(0, dest, 4), None);
     /// ```
     pub fn step(&self, step: usize, dest: Destination, channel: u8) -> Option<SensorStep> {
         let selector = *SELECTORS.get(channel as usize)? << 13;
@@ -91,14 +99,13 @@ impl SupplyAdc {
     /// ### Example
     ///
     /// ```
-    /// use bm13xx_asic::adc::{SupplyAdc, SUPPLY_CONVERSIONS};
+    /// use bm1372::adc::{SUPPLY_ADC, SUPPLY_CONVERSIONS};
     ///
-    /// let adc = SupplyAdc { ctrl0_setup: 0x230C_030D, ctrl1: 0x3F01_4381, ctrl0_start: 0x232C_030D, scale_mv: 1000.0 };
     /// let samples = [0x8000_6000u32; SUPPLY_CONVERSIONS]; // DV0 = 24576
-    /// assert_eq!(adc.millivolts(0, &samples), Some(500.0));
-    /// assert_eq!(adc.millivolts(2, &samples), Some(1000.0));
-    /// assert_eq!(adc.millivolts(0, &[0x0000_6000; SUPPLY_CONVERSIONS]), None); // not ready
-    /// assert_eq!(adc.millivolts(0, &samples[1..]), None);
+    /// assert_eq!(SUPPLY_ADC.millivolts(0, &samples), Some(300.0));
+    /// assert_eq!(SUPPLY_ADC.millivolts(2, &samples), Some(600.0));
+    /// assert_eq!(SUPPLY_ADC.millivolts(0, &[0x0000_6000; SUPPLY_CONVERSIONS]), None); // not ready
+    /// assert_eq!(SUPPLY_ADC.millivolts(0, &samples[1..]), None);
     /// ```
     pub fn millivolts(&self, channel: u8, samples: &[u32]) -> Option<f32> {
         if samples.len() != SUPPLY_CONVERSIONS || channel as usize >= SELECTORS.len() {

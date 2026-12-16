@@ -1,12 +1,13 @@
 //! BM1370 ASIC implementation.
 
 #![no_std]
+pub mod adc;
 pub(crate) mod fmt;
 
-use bm13xx_asic::{
-    adc::SupplyAdc, core_register::*, register::*, Asic, CmdDelay, SensorStep, SequenceStep,
-};
+use bm13xx_asic::{core_register::*, register::*, Asic, CmdDelay, SensorStep, SequenceStep};
 use bm13xx_protocol::command::{Command, Destination};
+
+use adc::SUPPLY_ADC;
 
 use fugit::HertzU64;
 use heapless::index_map::FnvIndexMap;
@@ -33,14 +34,6 @@ const UART_PLL_FB_DIV: u16 = 0x60;
 const UART_USRC_DIV: u8 = 5;
 /// First `SequenceStep::HashFreq` step of the writes done once before the first ramp.
 const PREPARE_STEP: usize = 10;
-
-/// Supply voltage readings through the ADC.
-const SUPPLY_ADC: SupplyAdc = SupplyAdc {
-    ctrl0_setup: 0x230C_030D,
-    ctrl1: 0x3F01_4381,
-    ctrl0_start: 0x232C_030D,
-    scale_mv: 1000.0,
-};
 
 /// # Hashboard settings
 ///
@@ -1677,7 +1670,8 @@ impl Asic for BM1370 {
     /// ### Example
     /// ```
     /// use bm1370::BM1370;
-    /// use bm13xx_asic::{adc::SUPPLY_CONVERSIONS, Asic, SensorStep};
+    /// use bm1370::adc::SUPPLY_CONVERSIONS;
+    /// use bm13xx_asic::{Asic, SensorStep};
     /// use bm13xx_protocol::command::Destination;
     ///
     /// let mut bm1370 = BM1370::default();

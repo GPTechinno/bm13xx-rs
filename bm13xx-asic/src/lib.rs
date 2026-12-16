@@ -3,7 +3,6 @@
 #![no_std]
 pub(crate) mod fmt;
 
-pub mod adc;
 pub mod core_register;
 mod error;
 pub mod hash_counting;
