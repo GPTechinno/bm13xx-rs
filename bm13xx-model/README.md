@@ -30,7 +30,7 @@ is its `Model`, which each chip crate implements behind its `model` feature:
 use bm13xx_model::Chain;
 use bm13xx_protocol::command::{Command, Destination};
 
-// two BM1370, as `bm1370 = { version = "0.5", features = ["model"] }` gives them
+// two BM1370, as `bm1370 = { version = "0.6", features = ["model"] }` gives them
 let mut chain = Chain::new(bm1370::model::Bm1370, 2);
 chain.set_nrst(true);
 chain.receive(&Command::read_reg(0x00, Destination::All));
