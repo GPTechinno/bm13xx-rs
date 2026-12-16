@@ -20,6 +20,8 @@ pub const BM1368_PLL_CNT: usize = 4;
 pub const BM1368_PLL_ID_HASH: usize = 0; // PLL0 is used for Hashing
 pub const BM1368_PLL_OUT_HASH: usize = 0; // specifically PLL0_OUT0 is used for Hashing
 pub const BM1368_PLL_ID_UART: usize = 1; // PLL1's VCO gives the UART clock above 3.125 Mbaud
+pub const BM1368_TS_CELSIUS_PER_DOUT: f32 = 0.171342; // °C per count of the temperature sensor
+pub const BM1368_TS_CELSIUS_AT_DOUT_0: f32 = -299.5144; // °C at a count of 0
 #[deprecated(note = "the UART clock is PLL1's VCO divided by `USRC_DIV + 1`, not a PLL output")]
 pub const BM1368_PLL_OUT_UART: usize = 4;
 /// PLL1's feedback divider for the UART clock: a 2400 MHz VCO.
@@ -56,6 +58,22 @@ impl Default for BoardConfig {
     fn default() -> Self {
         Self::S21
     }
+}
+
+/// ## Temperature sensor `DOUT` to °C
+///
+/// For the temperature sensor data register ([`TempSensorData`]).
+///
+/// ### Example
+///
+/// ```
+/// use bm1368::ts_dout_to_celsius;
+///
+/// assert!((ts_dout_to_celsius(1894) - 25.01).abs() < 0.01);
+/// assert!((ts_dout_to_celsius(2065) - 54.31).abs() < 0.01);
+/// ```
+pub fn ts_dout_to_celsius(dout: u16) -> f32 {
+    f32::from(dout) * BM1368_TS_CELSIUS_PER_DOUT + BM1368_TS_CELSIUS_AT_DOUT_0
 }
 
 /// # BM1368
@@ -1499,8 +1517,8 @@ impl Asic for BM1368 {
     /// assert_eq!(bm1368.die_temp_next(dest), Some(SensorStep::Read{reg_addr: TempSensorData::ADDR, delay_ms: 0}));
     /// assert_eq!(bm1368.die_temp_next(dest), Some(SensorStep::Write(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0xb0, 0x80, 0x00, 0x00, 0x00, 0x0f], delay_ms: 0})));
     /// assert_eq!(bm1368.die_temp_next(dest), None);
-    /// assert_eq!(bm1368.die_temp_celsius(&[0x8000_0783]).unwrap() as i32, 31);
-    /// assert_eq!(bm1368.die_temp_celsius(&[0x0000_0783]), None); // conversion not done
+    /// assert_eq!(bm1368.die_temp_celsius(&[0x8000_0811]).unwrap() as i32, 54);
+    /// assert_eq!(bm1368.die_temp_celsius(&[0x0000_0811]), None); // conversion not done
     /// ```
     fn die_temp_next(&mut self, dest: Destination) -> Option<SensorStep> {
         let step = match self.seq_step {
@@ -1540,6 +1558,6 @@ impl Asic for BM1368 {
 
     fn die_temp_celsius(&self, samples: &[u32]) -> Option<f32> {
         let data = TempSensorData(*samples.first()?);
-        (data.ts_done() && !data.ts_error()).then(|| data.celsius())
+        (data.ts_done() && !data.ts_error()).then(|| ts_dout_to_celsius(data.dout()))
     }
 }

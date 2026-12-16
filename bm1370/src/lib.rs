@@ -22,6 +22,8 @@ pub const BM1370_PLL_CNT: usize = 4;
 pub const BM1370_PLL_ID_HASH: usize = 0; // PLL0 is used for Hashing
 pub const BM1370_PLL_OUT_HASH: usize = 0; // specifically PLL0_OUT0 is used for Hashing
 pub const BM1370_PLL_ID_UART: usize = 1; // PLL1's VCO gives the UART clock above 3.125 Mbaud
+pub const BM1370_ADC_CELSIUS_PER_CODE: f32 = 0.0309; // °C per code of the ADC's die temperature
+pub const BM1370_ADC_CELSIUS_AT_CODE_0: f32 = -769.25; // °C at a code of 0
 #[deprecated(note = "the UART clock is PLL1's VCO divided by `USRC_DIV + 1`, not a PLL output")]
 pub const BM1370_PLL_OUT_UART: usize = 4;
 /// PLL1's feedback divider for the UART clock: a 2400 MHz VCO.
@@ -83,6 +85,32 @@ impl Default for BoardConfig {
             ..Self::S21_XP
         }
     }
+}
+
+/// ## ADC die temperature to °C
+///
+/// From two series of ADC conversions read in `ADC_VOLTAGE_DATAOUT` (`0xBD`): `dv0` holds the
+/// `DV0` values (bits 14:0) of the first series, `dv1` the `DV1` values (bits 30:16) of the second
+/// one. The first value of each series is discarded and the others are averaged.
+///
+/// ### Example
+///
+/// ```
+/// use bm1370::adc_to_celsius;
+///
+/// // a = 8000, b = 8100: code = 8000 + 16384 - 8050 = 16334
+/// let t = adc_to_celsius(&[0, 8000, 8000], &[0, 8100, 8100]).unwrap();
+/// assert!((t - (16334.0 * 0.0309 - 769.25)).abs() < 0.001);
+/// assert_eq!(adc_to_celsius(&[0], &[0, 8100]), None);
+/// ```
+pub fn adc_to_celsius(dv0: &[u16], dv1: &[u16]) -> Option<f32> {
+    if dv0.len() < 2 || dv1.len() < 2 {
+        return None;
+    }
+    let a = dv0[1..].iter().map(|&v| v as u32).sum::<u32>() / (dv0.len() as u32 - 1);
+    let b = dv1[1..].iter().map(|&v| v as u32).sum::<u32>() / (dv1.len() as u32 - 1);
+    let code = a + 16384 - ((a + b) >> 1);
+    Some(code as f32 * BM1370_ADC_CELSIUS_PER_CODE + BM1370_ADC_CELSIUS_AT_CODE_0)
 }
 
 /// # BM1370
@@ -1799,6 +1827,6 @@ impl Asic for BM1370 {
             dv0[i] = (samples[i] & 0x7FFF) as u16;
             dv1[i] = ((samples[21 + i] >> 16) & 0x7FFF) as u16;
         }
-        bm13xx_asic::temperature::adc_to_celsius(&dv0, &dv1)
+        adc_to_celsius(&dv0, &dv1)
     }
 }

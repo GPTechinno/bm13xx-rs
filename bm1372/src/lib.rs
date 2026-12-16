@@ -26,6 +26,8 @@ pub const BM1372_PLL_ID_HASH: usize = 0; // PLL0 is used for Hashing
 pub const BM1372_PLL_OUT_HASH: usize = 0; // specifically PLL0_OUT0 is used for Hashing
 /// Largest interval between two chip addresses.
 pub const BM1372_MAX_ADDR_INTERVAL: usize = 0x10;
+pub const BM1372_TS_CELSIUS_PER_DOUT: f32 = 683.254 / 4096.0; // °C per count of the temperature sensor
+pub const BM1372_TS_CELSIUS_AT_DOUT_0: f32 = -289.18; // °C at a count of 0
 
 /// Supply voltage readings through the ADC.
 const SUPPLY_ADC: SupplyAdc = SupplyAdc {
@@ -67,6 +69,22 @@ impl Default for BoardConfig {
     fn default() -> Self {
         Self::NAJA_DUO
     }
+}
+
+/// ## Temperature sensor `DOUT` to °C
+///
+/// For the temperature sensor data register ([`TempSensorData0`]).
+///
+/// ### Example
+///
+/// ```
+/// use bm1372::ts_dout_to_celsius;
+///
+/// assert!((ts_dout_to_celsius(1884) - 25.09).abs() < 0.01);
+/// assert!((ts_dout_to_celsius(2333) - 99.99).abs() < 0.01);
+/// ```
+pub fn ts_dout_to_celsius(dout: u16) -> f32 {
+    f32::from(dout) * BM1372_TS_CELSIUS_PER_DOUT + BM1372_TS_CELSIUS_AT_DOUT_0
 }
 
 /// # BM1372
@@ -1164,6 +1182,6 @@ impl Asic for BM1372 {
 
     fn die_temp_celsius(&self, samples: &[u32]) -> Option<f32> {
         let data = TempSensorData0(*samples.first()?);
-        (data.ts_done() && !data.ts_error()).then(|| data.celsius())
+        (data.ts_done() && !data.ts_error()).then(|| ts_dout_to_celsius(data.dout()))
     }
 }

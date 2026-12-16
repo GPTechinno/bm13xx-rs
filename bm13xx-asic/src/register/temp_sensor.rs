@@ -326,20 +326,6 @@ impl TempSensorData {
         self.0 |= ((value as u32) & Self::DOUT_MASK) << Self::DOUT_OFFSET;
         self
     }
-
-    /// ## Temperature in °C from `DOUT`
-    ///
-    /// ### Example
-    ///
-    /// ```
-    /// use bm13xx_asic::register::TempSensorData;
-    ///
-    /// assert_eq!(TempSensorData(0x8000_0000 | 1884).celsius() as i32, 25);
-    /// assert_eq!(TempSensorData(0x8000_0000 | 2333).celsius() as i32, 99);
-    /// ```
-    pub fn celsius(&self) -> f32 {
-        crate::temperature::ts_dout_to_celsius(self.dout())
-    }
 }
 
 impl core::fmt::Display for TempSensorData {
@@ -721,20 +707,6 @@ impl TempSensorData0 {
         self.0 &= !(Self::DOUT_MASK << Self::DOUT_OFFSET);
         self.0 |= ((value as u32) & Self::DOUT_MASK) << Self::DOUT_OFFSET;
         self
-    }
-
-    /// ## Temperature in °C from `DOUT`
-    ///
-    /// ### Example
-    ///
-    /// ```
-    /// use bm13xx_asic::register::TempSensorData0;
-    ///
-    /// assert_eq!(TempSensorData0(0x8000_0000 | 1884).celsius() as i32, 25);
-    /// assert_eq!(TempSensorData0(0x8000_0000 | 2333).celsius() as i32, 99);
-    /// ```
-    pub fn celsius(&self) -> f32 {
-        crate::temperature::ts_dout_to_celsius(self.dout())
     }
 }
 
