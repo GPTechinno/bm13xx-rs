@@ -878,7 +878,8 @@ impl Asic for BM1397 {
 
     /// ## Index of the chip that found a nonce
     ///
-    /// The chip address is in nonce bits 21:14.
+    /// The chip address is in bits 5:0 of the nonce's second response byte and bits 7:6 of its
+    /// third. Its bits below the address interval count with the nonce.
     ///
     /// ### Example
     /// ```
@@ -886,8 +887,13 @@ impl Asic for BM1397 {
     /// use bm13xx_asic::Asic;
     ///
     /// let bm1397 = BM1397::default();
-    /// assert_eq!(bm1397.nonce_chip_index(0x0004_0000, false, 30, 8), Some(2)); // address 0x10
-    /// assert_eq!(bm1397.nonce_chip_index(0x003c_0000, false, 30, 8), None); // address 0xF0
+    /// // response bytes 2-5: 00 04 00 00, address 0x10
+    /// assert_eq!(bm1397.nonce_chip_index(0x0000_0400, false, 30, 8), Some(2));
+    /// assert_eq!(bm1397.nonce_chip_index(0x0004_0000u32.swap_bytes(), false, 30, 8), Some(2));
+    /// // response bytes 2-5: 49 E2 93 76, address 0x88 and a count of 2
+    /// let nonce = u32::from_le_bytes([0x49, 0xE2, 0x93, 0x76]);
+    /// assert_eq!(bm1397.nonce_chip_index(nonce, false, 30, 8), Some(17));
+    /// assert_eq!(bm1397.nonce_chip_index(0x003c_0000u32.swap_bytes(), false, 30, 8), None); // address 0xF0
     /// ```
     fn nonce_chip_index(
         &self,
@@ -896,8 +902,34 @@ impl Asic for BM1397 {
         chain_asic_num: usize,
         asic_addr_interval: usize,
     ) -> Option<usize> {
-        let index = ((nonce >> 14) & 0xff) as usize / asic_addr_interval.max(1);
+        let index = ((nonce.swap_bytes() >> 14) & 0xff) as usize / asic_addr_interval.max(1);
         (index < chain_asic_num).then_some(index)
+    }
+
+    /// ## Get the core that found a nonce
+    ///
+    /// Bits 6:0 of the nonce's first response byte and bit 7 of its second. Bit 7 of the first
+    /// byte and bit 6 of the second tell the core's small cores apart. `None` when the bits name
+    /// no core.
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1397::BM1397;
+    /// use bm13xx_asic::Asic;
+    ///
+    /// let bm1397 = BM1397::default();
+    /// let nonce = u32::from_le_bytes([0x49, 0xE2, 0x93, 0x76]);
+    /// assert_eq!(bm1397.nonce_core(nonce), Some(147));
+    /// let nonce = u32::from_le_bytes([0xA1, 0xC2, 0x74, 0x0B]);
+    /// assert_eq!(bm1397.nonce_core(nonce), Some(67));
+    /// let nonce = u32::from_le_bytes([0x53, 0x80, 0x00, 0x00]);
+    /// assert_eq!(bm1397.nonce_core(nonce), Some(167));
+    /// let nonce = u32::from_le_bytes([0x54, 0x00, 0x00, 0x00]);
+    /// assert_eq!(bm1397.nonce_core(nonce), None);
+    /// ```
+    fn nonce_core(&self, nonce: u32) -> Option<usize> {
+        let core = ((nonce.swap_bytes() >> 23) & 0xff) as usize;
+        (core < BM1397_CORE_CNT).then_some(core)
     }
 
     /// ## Enable the I2C master of one chip

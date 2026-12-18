@@ -189,6 +189,8 @@ impl Model for Bm1397 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BM1397;
+    use bm13xx_asic::Asic;
     use bm13xx_model::Chain;
 
     fn chain(count: usize) -> Chain<Bm1397> {
@@ -237,5 +239,8 @@ mod tests {
         assert_eq!(Bm1397.locate(chip, nonce, 0), Some((5, 0xC001)));
         // the other chip has not that nonce
         assert_eq!(Bm1397.locate(chain.chip(0).unwrap(), nonce, 0), None);
+        // the driver finds the chip in it
+        let driver = BM1397::default();
+        assert_eq!(driver.nonce_chip_index(nonce, false, 2, 0x80), Some(1));
     }
 }
