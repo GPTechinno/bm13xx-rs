@@ -147,7 +147,7 @@ pub trait Asic {
         &[]
     }
     /// Register and bits that let the cores return the reads of their registers, set while they
-    /// are read. `None` when the chip needs none or they are not known.
+    /// are read: no bit (0) when the cores return them without any. `None` when not known.
     fn core_read_gate(&self) -> Option<(u8, u32)> {
         None
     }

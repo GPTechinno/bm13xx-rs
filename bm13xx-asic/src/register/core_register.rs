@@ -7,7 +7,7 @@ use crate::{core_register::CoreRegister, register::Register};
 /// a measurement ([`ProcessMonitorDataV2::of`](crate::core_register::ProcessMonitorDataV2::of)).
 /// On the BM1366 and later, the cores answer a read only while
 /// [`MiscControlV2::core_reads`](crate::register::MiscControlV2::core_reads) is set, each with a
-/// frame of [`CoreRegisterValueV2`].
+/// frame of [`CoreRegisterValueV2`]; those of the BM1362 answer without it.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct CoreRegisterControl(pub u32);
 impl_boilerplate_for!(CoreRegisterControl);
@@ -196,7 +196,7 @@ impl defmt::Format for CoreRegisterValue {
 
 /// # Core Response register (`CORE_RESPONSE`)
 ///
-/// The BM1366 and later: the core (31:16) and the 16-bit value (15:0) of a core register read.
+/// The BM1362, BM1366 and later: the core (31:16) and the 16-bit value (15:0) of a core register read.
 /// Each core answers a read with a frame of this register, and the register keeps the last one.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct CoreRegisterValueV2(pub u32);

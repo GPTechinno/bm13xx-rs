@@ -2,9 +2,9 @@ use crate::core_register::CoreRegister;
 
 /// # OCV Select core register (`OCV_SEL`)
 ///
-/// Core register numbering of the BM1366 and later.
+/// Core register numbering of the BM1362, BM1366 and later.
 ///
-/// Reset value `0x80` on the BM1366, BM1368 and BM1370.
+/// Reset value `0x80` on the BM1362, BM1366, BM1368 and BM1370.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct OcvSel(pub u8);
 impl_boilerplate_for_core_reg!(OcvSel);

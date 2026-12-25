@@ -2,10 +2,10 @@ use crate::core_register::CoreRegister;
 
 /// # OCV Pulse Width core register (`OCV_PULSE_WIDTH`)
 ///
-/// Core register numbering of the BM1366 and later.
+/// Core register numbering of the BM1362, BM1366 and later.
 ///
 /// Bits 11:8 (`OCV_DOUT`) lie beyond the 8 bits a core register write carries. Reads `0x0800`
-/// after the reset, on the BM1366, BM1368 and BM1370.
+/// after the reset, on the BM1362, BM1366, BM1368 and BM1370.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct OcvPulseWidth(pub u8);
 impl_boilerplate_for_core_reg!(OcvPulseWidth);

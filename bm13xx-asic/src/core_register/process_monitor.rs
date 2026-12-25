@@ -75,7 +75,7 @@ impl TryFrom<u8> for ProcessMonitorSelect {
 
 /// # Process Monitor Ctrl core register
 ///
-/// Core register 1 of the older numbering (BM1397). On the BM1366 and later, core register 1 is `CORE_FRONT_ERROR` and the process monitor control is core register 15.
+/// Core register 1 of the older numbering (BM1397). On the BM1362, BM1366 and later, core register 1 is `CORE_FRONT_ERROR` and the process monitor control is core register 15.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct ProcessMonitorCtrl(pub u8);
 impl_boilerplate_for_core_reg!(ProcessMonitorCtrl);
@@ -136,7 +136,7 @@ impl defmt::Format for ProcessMonitorCtrl {
 
 /// # Process Monitor Data core register
 ///
-/// Core register 2 of the older numbering (BM1397). On the BM1366 and later, core register 2 is [`CoreEnableV2`](crate::core_register::CoreEnableV2) and the process monitor data is core register 16.
+/// Core register 2 of the older numbering (BM1397). On the BM1362, BM1366 and later, core register 2 is [`CoreEnableV2`](crate::core_register::CoreEnableV2) and the process monitor data is core register 16.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct ProcessMonitorData(pub u8);
 impl_boilerplate_for_core_reg!(ProcessMonitorData);
@@ -181,8 +181,8 @@ impl defmt::Format for ProcessMonitorData {
 
 /// # Process Monitor Ctrl core register (`PROCESS_MONITOR_CTRL`)
 ///
-/// Core register numbering of the BM1366 and later. Its value starts one of the four process
-/// monitors of every core, whose result [`ProcessMonitorDataV2`] then reads.
+/// Core register numbering of the BM1362, BM1366 and later. Its value starts one of the four
+/// process monitors of every core, whose result [`ProcessMonitorDataV2`] then reads.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct ProcessMonitorCtrlV2(pub u8);
 impl_boilerplate_for_core_reg!(ProcessMonitorCtrlV2);
@@ -243,7 +243,7 @@ impl defmt::Format for ProcessMonitorCtrlV2 {
 
 /// # Process Monitor Data core register (`PROCESS_MONITOR_DATA`)
 ///
-/// Core register numbering of the BM1366 and later. Read with the value that started the monitor
+/// Core register numbering of the BM1362, BM1366 and later. Read with the value that started the monitor
 /// ([`ProcessMonitorCtrlV2::start`]) in the read's value field; each core answers with its
 /// monitor's 16-bit count.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]

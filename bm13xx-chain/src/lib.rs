@@ -519,8 +519,9 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
     /// ## Let the cores of every asic return the reads of their registers, or stop them
     ///
     /// Sets (or clears) the bits of [`Asic::core_read_gate`] in each chip's register, read first,
-    /// which [`Chain::read_core_register`] needs. Returns false, without a write, when the chips
-    /// have no such bits or a chip did not answer.
+    /// which [`Chain::read_core_register`] needs. Returns true, without a write, when the cores
+    /// return them without any bit, and false when the chips' bits are not known or a chip did not
+    /// answer.
     pub async fn enable_core_reads(
         &mut self,
         enable: bool,
@@ -528,6 +529,9 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
         let Some((reg_addr, bits)) = self.asic.core_read_gate() else {
             return Ok(false);
         };
+        if bits == 0 {
+            return Ok(true);
+        }
         for asic_index in 0..self.asic_cnt {
             let Some(value) = self.read_register(asic_index, reg_addr).await? else {
                 return Ok(false);
@@ -1217,6 +1221,14 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
             ),
             _ => None,
         }
+    }
+
+    /// ## Get the model of the chips
+    ///
+    /// It follows what the chain writes to them, which some conversions depend on
+    /// ([`Asic::core_hash_clock_freq`]): a new instance only knows their reset values.
+    pub fn asic(&self) -> &A {
+        &self.asic
     }
 
     /// ## Get the hash frequency of each chip

@@ -2,7 +2,7 @@ use crate::core_register::CoreRegister;
 
 /// # Job Valid Count core register (`JOB_VALID_CNT`)
 ///
-/// Core register numbering of the BM1366 and later.
+/// Core register numbering of the BM1362, BM1366 and later.
 ///
 /// 0 after the reset, it counts up to `0xFF` and stays there.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
@@ -45,7 +45,7 @@ impl defmt::Format for JobValidCnt {
 
 /// # Gold Ticket Count core register (`GOLD_TICKET_CNT`)
 ///
-/// Core register numbering of the BM1366 and later.
+/// Core register numbering of the BM1362, BM1366 and later.
 ///
 /// Each core counts its hits at difficulty 1, those that fail the chip's check included,
 /// whatever the ticket mask, in more than 8 bits (read back in 16), from the reset on. Its count less

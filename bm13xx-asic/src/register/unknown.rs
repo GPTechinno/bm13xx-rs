@@ -27,8 +27,9 @@ macro_rules! unknown {
 }
 
 // Registers declared without fields: `RegXX` ones have no known meaning, the others are named but
-// their fields are not implemented yet. The counters `0x88`-`0x8C`, `0x90` and `0x94` are those of the
-// BM1368 and later (`0x8C` is `ClockOrderStatus` on the BM1397).
+// their fields are not implemented yet. The counters `0x8C`, `0x90` and `0x94` are those of the BM1362,
+// BM1366 and later, `0x88`-`0x8B` those of the BM1366 and later (`0x8C` is `ClockOrderStatus` on the
+// BM1397).
 unknown!(Time1sCounter, 0x04);
 unknown!(TopProcessMonitor, 0x24);
 unknown!(CoreNumber, 0x30);

@@ -86,16 +86,14 @@ impl BM1362 {
         misc
     }
 
-    /// Core register 5: hash clock enabled, from PLL0.
-    fn hash_clock_ctrl(&mut self) -> u8 {
-        let hash_clk_ctrl = HashClockCtrl(*self.core_registers.get(&HashClockCtrl::ID).unwrap())
-            .enable()
-            .set_pll_source(0)
-            .val();
-        self.core_registers
-            .insert(HashClockCtrl::ID, hash_clk_ctrl)
-            .unwrap();
-        hash_clk_ctrl
+    /// Core register 5, at its reset value `0x40`.
+    fn timing_borrow_monitor_ctrl(&self) -> TimingBorrowMonitorCtrl {
+        TimingBorrowMonitorCtrl(
+            *self
+                .core_registers
+                .get(&TimingBorrowMonitorCtrl::ID)
+                .unwrap(),
+        )
     }
 
     /// Core register 0: `ccdly` 0, `pwth` 1, no frequency sweep.
@@ -147,54 +145,64 @@ impl Asic for BM1362 {
         self.plls[0].set_divider(0x0000_0000);
         self.plls[1].set_divider(0x0000_0000);
         // Default Registers Value
-        self.registers
-            .insert(ChipIdentification::ADDR, 0x1362_0300)
-            .unwrap();
-        self.registers
-            .insert(PLL0Parameter::ADDR, 0xc054_0165)
-            .unwrap();
-        self.registers
-            .insert(HashCountingNumber::ADDR, 0x0000_0000)
-            .unwrap();
-        self.registers
-            .insert(TicketMask::ADDR, 0x0000_0000)
-            .unwrap();
-        self.registers
-            .insert(MiscControlV2::ADDR, 0x0000_c100)
-            .unwrap();
-        self.registers
-            .insert(FastUARTConfigurationV2::ADDR, 0x0130_1a00)
-            .unwrap();
-        self.registers
-            .insert(CoreRegisterControl::ADDR, 0x0000_0000)
-            .unwrap();
-        self.registers
-            .insert(AnalogMuxControlV2::ADDR, 0x0000_0000)
-            .unwrap();
-        self.registers
-            .insert(IoDriverStrenghtConfiguration::ADDR, 0x0001_2111)
-            .unwrap();
-        self.registers
-            .insert(PLL1Parameter::ADDR, 0x2050_0174)
-            .unwrap();
-        self.registers
-            .insert(PLL0Divider::ADDR, 0x0000_0000)
-            .unwrap();
-        self.registers
-            .insert(PLL1Divider::ADDR, 0x0000_0000)
-            .unwrap();
-        self.registers
-            .insert(MidstateCalc::ADDR, 0x0000_ffff)
-            .unwrap();
-        self.registers
-            .insert(SoftResetControl::ADDR, 0x0000_0000)
-            .unwrap();
+        // 0x40 and 0x9C hold a value of their own on each chip.
+        for (addr, value) in [
+            (ChipIdentification::ADDR, 0x1362_0300),
+            (Time1sCounter::ADDR, 0x0000_0000),
+            (PLL0Parameter::ADDR, 0xc054_0165),
+            (ChipNonceOffsetV2::ADDR, 0x0000_0000),
+            (HashCountingNumber::ADDR, 0x0000_0000),
+            (TicketMask::ADDR, 0x0000_0000),
+            (MiscControlV2::ADDR, 0x0000_c100),
+            (I2CControl::ADDR, 0x0000_0000),
+            (OrderedClockEnable::ADDR, 0x0000_0003),
+            (TopProcessMonitor::ADDR, 0x0010_0000),
+            (FastUARTConfigurationV2::ADDR, 0x0130_1a00),
+            (UARTRelay::ADDR, 0x000f_0000),
+            (CoreNumber::ADDR, 0x0000_0041),
+            (TicketMask2::ADDR, 0x0000_0000),
+            (CoreRegisterControl::ADDR, 0x0000_0000),
+            (ErrorFlag::ADDR, 0x0000_0000),
+            (NonceErrorCounter::ADDR, 0x0000_0000),
+            (NonceOverflowCounter::ADDR, 0x0000_0000),
+            (AnalogMuxControlV2::ADDR, 0x0000_0000),
+            (IoDriverStrenghtConfiguration::ADDR, 0x0001_2111),
+            (TimeOut::ADDR, 0x0000_ffff),
+            (PLL1Parameter::ADDR, 0x2050_0174),
+            (OrderedClockMonitor::ADDR, 0x0001_0200),
+            (PLL0Divider::ADDR, 0x0000_0000),
+            (PLL1Divider::ADDR, 0x0000_0000),
+            (GotNonceCounter::ADDR, 0x0000_0000),
+            (NtickNonceCounter::ADDR, 0x0000_0000),
+            (TickNonceCounter::ADDR, 0x0000_0000),
+            (MidstateCalc::ADDR, 0x0000_ffff),
+            (SoftResetControl::ADDR, 0x0000_0000),
+            (Pll0ChargePumpProgramming::ADDR, 0x0000_3313),
+            (Pll0OffsetCalibration::ADDR, 0x0000_2000),
+            (FrequencySweepControl::ADDR, 0x0000_0070),
+            (RegD4::ADDR, 0x0037_6400),
+            (RegD8::ADDR, 0x3030_3030),
+            (SweepNonceRetTimeout::ADDR, 0x0000_ffff),
+            (RegEC::ADDR, 0x0000_0008),
+        ] {
+            self.registers.insert(addr, value).unwrap();
+        }
         // Default Core Registers Value
-        self.core_registers
-            .insert(ClockDelayCtrlV4::ID, 0x98)
-            .unwrap();
-        self.core_registers.insert(CoreEnableV2::ID, 0x55).unwrap();
-        self.core_registers.insert(HashClockCtrl::ID, 0x40).unwrap();
+        for (id, value) in [
+            (ClockDelayCtrlV4::ID, 0x70),
+            (CoreEnableV2::ID, 0x00),
+            (HashClockCtrlV2::ID, 0x00),
+            (TimingBorrowMonitorCtrl::ID, 0x40),
+            (PgMont::ID, 0x08),
+            (7, 0x11),
+            (AutoClkEn::ID, 0x00),
+            (ProcessMonitorCtrlV2::ID, 0x00),
+            (17, 0x04),
+            (OcvPulseWidth::ID, 0x00),
+            (OcvSel::ID, 0x80),
+        ] {
+            self.core_registers.insert(id, value).unwrap();
+        }
     }
 
     /// ## Get the Chip ID
@@ -269,6 +277,87 @@ impl Asic for BM1362 {
         &BM1362_SHORT_CORES
     }
 
+    /// ## Register of the hash counter
+    ///
+    /// `GotNonceCounter`, one count per 2^32 hashes. The chip has no counter per hash domain.
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1362::BM1362;
+    /// use bm13xx_asic::Asic;
+    ///
+    /// let bm1362 = BM1362::default();
+    /// assert_eq!(bm1362.hash_counter_reg(), Some(0x8C));
+    /// assert!(bm1362.hash_domain_counter_regs().is_empty());
+    /// ```
+    fn hash_counter_reg(&self) -> Option<u8> {
+        Some(GotNonceCounter::ADDR)
+    }
+
+    /// ## Get the register and bits that let the cores return their register reads
+    ///
+    /// No bit: the cores return them as soon as they are out of their soft reset
+    /// ([`reset_core_next()`](Asic::reset_core_next)).
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1362::BM1362;
+    /// use bm13xx_asic::Asic;
+    ///
+    /// assert_eq!(BM1362::default().core_read_gate(), Some((0x18, 0)));
+    /// ```
+    fn core_read_gate(&self) -> Option<(u8, u32)> {
+        Some((MiscControlV2::ADDR, 0))
+    }
+
+    /// ## Get the core that found a nonce
+    ///
+    /// Bits 7:1 of the nonce's first response byte, with version rolling or without.
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1362::BM1362;
+    /// use bm13xx_asic::Asic;
+    ///
+    /// let bm1362 = BM1362::default();
+    /// let nonce = u32::from_le_bytes([0x81, 0x12, 0x34, 0x56]);
+    /// assert_eq!(bm1362.nonce_core(nonce), Some(64));
+    /// let nonce = u32::from_le_bytes([0x82, 0x12, 0x34, 0x56]);
+    /// assert_eq!(bm1362.nonce_core(nonce), None); // no core 65
+    /// ```
+    fn nonce_core(&self, nonce: u32) -> Option<usize> {
+        let core = usize::from(nonce as u8 >> 1);
+        (core < self.core_count()).then_some(core)
+    }
+
+    /// ## Get a core's hash clock from its `HASH_CLOCK_COUNTER`
+    ///
+    /// Its high byte counts the hash clock cycles in 4 periods of the input clock, or in 8 while
+    /// bit 28 of [`FastUARTConfigurationV2`] is set, which
+    /// [`set_baudrate_next()`](Asic::set_baudrate_next) does up to 3.125 Mbaud: take the
+    /// frequency from the instance that changed the chips' baudrate.
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1362::BM1362;
+    /// use bm13xx_asic::Asic;
+    /// use fugit::HertzU64;
+    ///
+    /// let mut bm1362 = BM1362::default();
+    /// assert_eq!(bm1362.core_hash_clock_freq(0x0808), Some(HertzU64::MHz(50)));
+    /// assert_eq!(bm1362.core_hash_clock_freq(0x1010), Some(HertzU64::MHz(100)));
+    /// while bm1362.set_baudrate_next(1_000_000, 4, 1, 64).is_some() {}
+    /// assert_eq!(bm1362.core_hash_clock_freq(0x2020), Some(HertzU64::MHz(100)));
+    /// ```
+    fn core_hash_clock_freq(&self, count: u16) -> Option<HertzU64> {
+        let fast_uart_cfg =
+            FastUARTConfigurationV2(*self.registers.get(&FastUARTConfigurationV2::ADDR).unwrap());
+        let periods = if fast_uart_cfg.is_b28() { 8 } else { 4 };
+        Some(HertzU64::Hz(
+            self.input_clock_freq().to_Hz() * u64::from(count >> 8) / periods,
+        ))
+    }
+
     fn cno_interval(&self) -> usize {
         0
     }
@@ -311,7 +400,7 @@ impl Asic for BM1362 {
     /// assert_eq!(bm1362.init_next(256), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x14, 0x00, 0x00, 0x00, 0xff, 0x08], delay_ms: 10}));
     /// assert_eq!(bm1362.init_next(256), Some(CmdDelay{cmd: [0x55, 0xaa, 0x51, 0x09, 0x00, 0x54, 0x00, 0x00, 0x00, 0x03, 0x1d], delay_ms: 0}));
     /// assert_eq!(bm1362.init_next(256), None);
-    /// assert_eq!(bm1362.core_registers.get(&HashClockCtrl::ID).unwrap(), &0x40);
+    /// assert_eq!(bm1362.core_registers.get(&TimingBorrowMonitorCtrl::ID).unwrap(), &0x40);
     /// assert_eq!(bm1362.core_registers.get(&ClockDelayCtrlV4::ID).unwrap(), &0x08);
     /// assert_eq!(bm1362.registers.get(&TicketMask::ADDR).unwrap(), &0x0000_00ff);
     /// assert_eq!(bm1362.registers.get(&AnalogMuxControlV2::ADDR).unwrap(), &0x0000_0003);
@@ -367,11 +456,10 @@ impl Asic for BM1362 {
             _ => {
                 // authorize an Init sequence start whatever the current step was
                 self.seq_step = SequenceStep::Init(0);
-                let hash_clk_ctrl = self.hash_clock_ctrl();
                 Some(CmdDelay {
                     cmd: Command::write_reg(
                         CoreRegisterControl::ADDR,
-                        CoreRegisterControl::write_core_reg(0, HashClockCtrl(hash_clk_ctrl)),
+                        CoreRegisterControl::write_core_reg(0, self.timing_borrow_monitor_ctrl()),
                         Destination::All,
                     ),
                     delay_ms: 10,
@@ -609,13 +697,12 @@ impl Asic for BM1362 {
                     }
                     1 => {
                         self.seq_step = SequenceStep::ResetCore(2);
-                        let hash_clk_ctrl = self.hash_clock_ctrl();
                         Some(CmdDelay {
                             cmd: Command::write_reg(
                                 CoreRegisterControl::ADDR,
                                 CoreRegisterControl::write_core_reg(
                                     0,
-                                    HashClockCtrl(hash_clk_ctrl),
+                                    self.timing_borrow_monitor_ctrl(),
                                 ),
                                 dest,
                             ),

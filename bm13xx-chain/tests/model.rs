@@ -399,6 +399,8 @@ async fn check_supply_voltages<A: Asic, M: Model>(chain: &mut Driver<A, M>, boar
 /// The driver reads hash counters that advance at the hash rate of the chips.
 async fn check_hash_counters<A: Asic, M: Model>(chain: &mut Driver<A, M>, board: &Board<M>) {
     const HASHES_PER_COUNT: f64 = 4_294_967_296.0;
+    // the domains of a chip, at the same rate, count together
+    let tolerance = board.chips.borrow().model().hash_domain_count() as f64 + 0.5;
     for index in 0..chain.asic_cnt {
         let first = chain.read_hash_counter(index).await.unwrap().unwrap();
         let start = board.chips.borrow().now_ns();
@@ -410,9 +412,15 @@ async fn check_hash_counters<A: Asic, M: Model>(chain: &mut Driver<A, M>, board:
         let counted = f64::from(second.wrapping_sub(first));
         let expected = rate * seconds / HASHES_PER_COUNT;
         assert!(
-            (counted - expected).abs() <= 1.5,
+            (counted - expected).abs() <= tolerance,
             "chip {index} counted {counted} for {expected}"
         );
+    }
+}
+
+/// The driver reads a hash counter per hash domain, which add up to the chip's.
+async fn check_hash_domain_counters<A: Asic, M: Model>(chain: &mut Driver<A, M>, board: &Board<M>) {
+    for index in 0..chain.asic_cnt {
         let domains = chain
             .read_hash_domain_counters(index)
             .await
@@ -512,6 +520,7 @@ async fn bm1370_reads_its_chips() {
     check_die_temperatures(&mut chain, &board, 0.1).await;
     check_supply_voltages(&mut chain, &board).await;
     check_hash_counters(&mut chain, &board).await;
+    check_hash_domain_counters(&mut chain, &board).await;
     // a gold ticket for each nonce the chips returned
     let tickets = check_core_reads(&mut chain, &board, 525).await;
     assert_eq!(u64::from(tickets), board.chips.borrow().stats().nonces);
@@ -549,6 +558,7 @@ async fn bm1368_reads_its_chips() {
     mine(&mut chain, &board, 20).await;
     check_die_temperatures(&mut chain, &board, 0.2).await;
     check_hash_counters(&mut chain, &board).await;
+    check_hash_domain_counters(&mut chain, &board).await;
     // a gold ticket for each nonce the chips returned
     let tickets = check_core_reads(&mut chain, &board, 490).await;
     assert_eq!(u64::from(tickets), board.chips.borrow().stats().nonces);
@@ -585,6 +595,7 @@ async fn bm1366_reads_its_chips() {
     known_nonces(&mut chain, &board).await;
     mine(&mut chain, &board, 20).await;
     check_hash_counters(&mut chain, &board).await;
+    check_hash_domain_counters(&mut chain, &board).await;
     // a gold ticket for each nonce the chips returned
     let tickets = check_core_reads(&mut chain, &board, 485).await;
     assert_eq!(u64::from(tickets), board.chips.borrow().stats().nonces);
@@ -608,6 +619,7 @@ async fn bm1372_chain<M: Model>(model: M) {
     check_die_temperatures(&mut chain, &board, 0.2).await;
     check_supply_voltages(&mut chain, &board).await;
     check_hash_counters(&mut chain, &board).await;
+    check_hash_domain_counters(&mut chain, &board).await;
     board.assert_clean();
 }
 
@@ -636,6 +648,45 @@ async fn bm1362_mines() {
     let nonces = mine(&mut chain, &board, 100).await;
     assert!(nonces.len() > 50);
     assert_attribution(&chain, &board);
+    board.assert_clean();
+}
+
+#[tokio::test]
+async fn bm1362_reads_its_chips() {
+    let setup = Setup {
+        bauds: &[1_000_000],
+        mhz: 525,
+        split: false,
+    };
+    let (mut chain, board) =
+        bring_up(bm1362::BM1362::default(), bm1362::model::Bm1362, 4, setup).await;
+    known_nonces(&mut chain, &board).await;
+    let mined = mine(&mut chain, &board, 20).await;
+    for nonce in &mined {
+        let core = chain.asic().nonce_core(nonce.nonce);
+        assert!(core.is_some(), "{nonce:?}");
+    }
+    check_hash_counters(&mut chain, &board).await;
+    // the chip has no counter per hash domain
+    let domains = chain.read_hash_domain_counters(0).await.unwrap();
+    assert!(domains.is_some_and(|domains| domains.is_empty()));
+    // a gold ticket for each nonce the chips returned
+    let tickets = check_core_reads(&mut chain, &board, 525).await;
+    assert_eq!(u64::from(tickets), board.chips.borrow().stats().nonces);
+    board.assert_clean();
+}
+
+/// The cores count their hash clock over another time before the baudrate changes.
+#[tokio::test]
+async fn bm1362_reads_its_cores_at_the_reset_baudrate() {
+    let setup = Setup {
+        bauds: &[],
+        mhz: 400,
+        split: false,
+    };
+    let (mut chain, board) =
+        bring_up(bm1362::BM1362::default(), bm1362::model::Bm1362, 4, setup).await;
+    check_core_reads(&mut chain, &board, 400).await;
     board.assert_clean();
 }
 

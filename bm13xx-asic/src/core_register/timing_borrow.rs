@@ -2,9 +2,10 @@ use crate::core_register::CoreRegister;
 
 /// # Timing Borrow Monitor Ctrl core register (`TIMING_BORROW_MONITOR_CTRL`)
 ///
-/// Core register numbering of the BM1366 and later.
+/// Core register numbering of the BM1362, BM1366 and later.
 ///
-/// The BM1368 resets it to `0x50`; the BM1366 init writes `0x40`; the BM1370 has none.
+/// The BM1368 resets it to `0x50`, the BM1362 and BM1366 to `0x40`, which their init writes; the
+/// BM1370 has none. The BM1362 keeps only bit 0 of a write.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct TimingBorrowMonitorCtrl(pub u8);
 impl_boilerplate_for_core_reg!(TimingBorrowMonitorCtrl);
