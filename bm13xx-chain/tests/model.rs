@@ -792,6 +792,52 @@ async fn bm1397_starts() {
 }
 
 #[tokio::test]
+async fn bm1397_nonces_name_their_chip_and_core() {
+    const CHIPS: usize = 4;
+    let (mut chain, board) =
+        enumerate(bm1397::BM1397::default(), bm1397::model::Bm1397, CHIPS).await;
+    chain.init(256).await.unwrap();
+    chain.change_baudrate(3_125_000).await.unwrap();
+    chain.set_hash_freq(HertzU64::MHz(425)).await.unwrap();
+    let work = &BITCOIN_BLOCKS_0_TO_2[1];
+    board.chips.borrow_mut().set_easy_bits(Some(EASY_BITS));
+    chain
+        .send_job(
+            0x2000_0000,
+            work.prev_block_header_hash,
+            work.merkle_root,
+            work.n_bits,
+            work.n_time,
+        )
+        .await
+        .unwrap();
+    board.hashes_per_ms.set(1_000);
+    let mut nonces = 0;
+    for step in 0..320 {
+        // the last ones only let the responses come
+        if step == 300 {
+            board.hashes_per_ms.set(0);
+        }
+        board.run(1_000_000);
+        while let Some(response) = chain.poll_response().await.unwrap() {
+            let ResponseType::Job(job) = response else {
+                panic!("{response:?}");
+            };
+            let core = chain.asic().nonce_core(job.nonce);
+            assert!(core.is_some(), "{job:?} comes from no core");
+            nonces += 1;
+        }
+    }
+    assert!(nonces > 100, "{nonces} nonces");
+    for index in 0..CHIPS {
+        let found = board.chips.borrow().chip(index).unwrap().nonces();
+        assert!(found > 0, "chip {index} found no nonce");
+        assert_eq!(chain.chip_nonce_counts()[index], found, "chip {index}");
+    }
+    board.assert_clean();
+}
+
+#[tokio::test]
 async fn enumerates_the_chips_before_a_break() {
     let board = Board::new(bm1370::model::Bm1370, 4);
     board.chips.borrow_mut().set_cut(Some(2));

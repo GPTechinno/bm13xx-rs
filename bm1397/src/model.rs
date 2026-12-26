@@ -20,7 +20,9 @@
 //!
 //! - The registers but the chip address, the PLLs, the hash rate and those of the serial port
 //!   keep what is written to them and do nothing.
-//! - A nonce, as the block header holds it, has its core in bits 31:24.
+//! - A nonce, read with the first byte of the response's nonce the most significant, has its
+//!   core in bits 30:23 and the chip address in bits 21:14. A small core counts through the
+//!   16 other bits and hashes one midstate.
 //! - A sweep lasts what the hash counting number says, and the whole of a core's nonces when
 //!   it is 0.
 
@@ -41,8 +43,10 @@ const PLL0_DIVIDER: u8 = 0x70;
 const IDENT: u32 = 0x18;
 /// The serial port is clocked by PLL3.
 const UART_ON_PLL3: u32 = 1 << 16;
-/// The bits a small core counts through.
+/// The bits a small core counts through: 31, 22 and 13:0 of the nonce.
 const COUNT_BITS: u32 = 16;
+/// The bits of the count in bits 13:0 of the nonce.
+const COUNT_LOW: u32 = 0x3FFF;
 
 const RESET_REGISTERS: [(u8, u32); 16] = [
     (0x04, 0x8000_0000),
@@ -160,22 +164,19 @@ impl Model for Bm1397 {
     }
 
     fn nonce(&self, chip: &Chip, core: usize, _small_core: usize, count: u32) -> u32 {
-        // as the block header holds it: the chip address between the count's two highest
-        // bits and its fourteen lowest
-        let header = (core as u32) << 24
-            | ((count >> 14) & 3) << 22
+        ((count >> 15) & 1) << 31
+            | (core as u32) << 23
+            | ((count >> 14) & 1) << 22
             | u32::from(chip.address()) << 14
-            | (count & 0x3FFF);
-        header.swap_bytes()
+            | (count & COUNT_LOW)
     }
 
     fn locate(&self, chip: &Chip, nonce: u32, _small_core: usize) -> Option<(usize, u32)> {
-        let header = nonce.swap_bytes();
-        if (header >> 14) & 0xFF != u32::from(chip.address()) {
+        if (nonce >> 14) & 0xFF != u32::from(chip.address()) {
             return None;
         }
-        let count = ((header >> 22) & 3) << 14 | (header & 0x3FFF);
-        Some(((header >> 24) as usize, count))
+        let count = (nonce >> 31) << 15 | ((nonce >> 22) & 1) << 14 | (nonce & COUNT_LOW);
+        Some((((nonce >> 23) & 0xFF) as usize, count))
     }
 
     fn sweep_ns(&self, chip: &Chip) -> Option<u64> {
@@ -192,6 +193,7 @@ mod tests {
     use crate::BM1397;
     use bm13xx_asic::Asic;
     use bm13xx_model::Chain;
+    use bm13xx_protocol::response::{JobResponse, Response, ResponseType};
 
     fn chain(count: usize) -> Chain<Bm1397> {
         let mut chain = Chain::new(Bm1397, count);
@@ -229,18 +231,46 @@ mod tests {
         assert_eq!(chain.baudrate(), 2_800_000_000 / 4 / 7 / 9 / 2);
     }
 
+    /// `nonce` as the driver gives it, out of the response that carries it.
+    fn received(nonce: u32) -> u32 {
+        let response = JobResponse {
+            nonce: nonce.swap_bytes(),
+            job_id: 0,
+            midstate_id: 0,
+            small_core_id: 0,
+        };
+        let frame = Response::job(&response, 4).unwrap();
+        assert_eq!(frame[2..6], nonce.to_be_bytes());
+        match Response::parse(&frame, 4) {
+            Ok(ResponseType::Job(job)) => job.nonce,
+            other => panic!("{other:?}"),
+        }
+    }
+
     #[test]
-    fn nonces_hold_the_chip_address() {
-        let mut chain = chain(2);
-        chain.write_register(1, 0x00, 0x80);
-        let chip = chain.chip(1).unwrap();
-        let nonce = Bm1397.nonce(chip, 5, 0, 0xC001);
-        assert_eq!(nonce.swap_bytes(), 5 << 24 | 3 << 22 | 0x80 << 14 | 1);
-        assert_eq!(Bm1397.locate(chip, nonce, 0), Some((5, 0xC001)));
-        // the other chip has not that nonce
-        assert_eq!(Bm1397.locate(chain.chip(0).unwrap(), nonce, 0), None);
-        // the driver finds the chip in it
+    fn nonces_hold_the_core_and_the_chip_address() {
+        let mut chain = chain(4);
+        for index in 0..4 {
+            chain.write_register(index, 0x00, 0x40 * index as u32);
+        }
+        let nonce = Bm1397.nonce(chain.chip(2).unwrap(), 5, 0, 0xC001);
+        assert_eq!(nonce, 1 << 31 | 5 << 23 | 1 << 22 | 0x80 << 14 | 1);
         let driver = BM1397::default();
-        assert_eq!(driver.nonce_chip_index(nonce, false, 2, 0x80), Some(1));
+        for index in 0..4 {
+            let chip = chain.chip(index).unwrap();
+            for core in 0..Bm1397.core_count() {
+                for count in [0, 1, 0x3FFF, 0x4000, 0x8000, 0xC001, 0xFFFF] {
+                    let nonce = Bm1397.nonce(chip, core, 0, count);
+                    assert_eq!(Bm1397.locate(chip, nonce, 0), Some((core, count)));
+                    // the other chips have not that nonce
+                    let other = chain.chip((index + 1) % 4).unwrap();
+                    assert_eq!(Bm1397.locate(other, nonce, 0), None);
+                    // the driver finds the chip and the core in it
+                    let nonce = received(nonce);
+                    assert_eq!(driver.nonce_chip_index(nonce, false, 4, 0x40), Some(index));
+                    assert_eq!(driver.nonce_core(nonce), Some(core));
+                }
+            }
+        }
     }
 }
