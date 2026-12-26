@@ -78,8 +78,8 @@ use self::pattern::{KnownNonce, KnownNonceReport};
 
 use bm13xx_asic::{
     core_register::{
-        CoreRegister, GoldTicketCnt, HashClockCounterV2, HashClockCtrlV2, ProcessMonitorCtrlV2,
-        ProcessMonitorDataV2, ProcessMonitorSelect,
+        ClockDelayCtrlV2, CoreRegister, GoldTicketCnt, HashClockCounterV2, HashClockCtrlV2,
+        ProcessMonitorCtrlV2, ProcessMonitorDataV2, ProcessMonitorSelect,
     },
     register::{
         ChipIdentification, CoreRegisterControl, CoreRegisterValueV2, I2CControl,
@@ -703,6 +703,35 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
             Destination::Chip(chip_addr),
         );
         self.uart.write_all(&cmd).await.map_err(Error::Io)
+    }
+
+    /// ## Get whether the cores of one asic answer
+    ///
+    /// Reads a register of its core 0, a second time without an answer to the first read. After a
+    /// reset an asic may answer the reads of its own registers and its cores none: ask it of each
+    /// asic once [`Chain::reset_all_cores`] has released the cores. Needs
+    /// [`Chain::enable_core_reads`].
+    ///
+    /// ### Errors
+    ///
+    /// - I/O error
+    /// - Unsupported: how the cores of the chip answer is not known
+    pub async fn cores_answer(
+        &mut self,
+        asic_index: usize,
+    ) -> Result<bool, U::Error, OB::Error, OR::Error> {
+        if self.asic.core_read_gate().is_none() {
+            return Err(Error::Unsupported);
+        }
+        for _ in 0..2 {
+            let answered = self
+                .read_core_answers(asic_index, Some(0), ClockDelayCtrlV2(0), |_, _| {})
+                .await?;
+            if answered != 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// ## Measure the hash clock of each core of one asic
@@ -1972,6 +2001,20 @@ mod tests {
         assert!(written[..written.len() - 1]
             .iter()
             .all(|&(reg, _)| reg == 0x08));
+    }
+
+    #[tokio::test]
+    async fn cores_answer_asks_twice() {
+        let mut chain = chain_of(2, 64, 1);
+        chain.uart.0.extend(reg_frame(0x0000_0098, 0x00, 0x40));
+        assert!(chain.cores_answer(0).await.unwrap());
+        assert_eq!(writes(&mut chain), [(0x3C, 0)]);
+        assert!(!chain.cores_answer(1).await.unwrap());
+        assert_eq!(writes(&mut chain), [(0x3C, 0); 2]);
+        // no way to read the cores of a BM1397
+        let uart = MockUart(VecDeque::new(), Vec::new());
+        let mut chain = chain_with(bm1397::BM1397::default(), uart);
+        assert_eq!(chain.cores_answer(0).await, Err(Error::Unsupported));
     }
 
     #[tokio::test]

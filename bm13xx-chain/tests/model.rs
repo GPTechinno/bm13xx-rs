@@ -450,6 +450,7 @@ async fn check_core_reads<A: Asic, M: Model>(
     let cores = board.chips.borrow().model().core_count();
     let mut total = 0;
     for index in 0..chain.asic_cnt {
+        assert!(chain.cores_answer(index).await.unwrap());
         let mut freqs = vec![None; cores];
         let answered = chain
             .read_core_hash_clocks(index, &mut freqs)
