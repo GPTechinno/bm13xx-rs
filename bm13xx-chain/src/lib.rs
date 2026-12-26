@@ -172,6 +172,57 @@ impl SensorRead {
     }
 }
 
+/// ## A change of the chain's hash frequency, run one step at a time
+///
+/// [`Chain::hash_freq_step`] runs it a command at a time, so that the chain goes on mining between
+/// the steps ([`Chain::send_job`], [`Chain::poll_response`]). It can be given up between two steps
+/// for a change to another frequency. Run it neither during a [`SensorRead`] nor during another
+/// sequence of the chip model.
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct HashFreqRamp {
+    target: HertzU64,
+    stage: RampStage,
+}
+
+#[derive(Debug, PartialEq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+enum RampStage {
+    /// Nothing sent yet.
+    Start,
+    /// The hash counting number fits the target, the frequency has not moved yet.
+    Counting,
+    /// The frequency moves.
+    Moving,
+    End,
+}
+
+impl HashFreqRamp {
+    /// A change to `target`.
+    pub fn new(target: HertzU64) -> Self {
+        Self {
+            target,
+            stage: RampStage::Start,
+        }
+    }
+
+    pub fn target(&self) -> HertzU64 {
+        self.target
+    }
+}
+
+/// ## What follows a step of a [`HashFreqRamp`]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct HashFreqStep {
+    /// Time to wait before the next step.
+    pub delay_ms: u32,
+    /// Send a new job at once: the chips now work on shorter shares of the nonces, and a core
+    /// already past the end of its new share goes on through those of the other chips until its
+    /// next job, both returning the same nonces.
+    pub new_job: bool,
+}
+
 /// Hashes behind one count of a chip's hash counter (a nonce at difficulty 1, on average).
 pub const HASHES_PER_COUNT: u64 = 1 << 32;
 
@@ -216,6 +267,9 @@ pub struct Chain<A, U, OB, OR, D> {
     chip_nonce_space: usize,
     /// Hash frequency of each chip.
     chip_freqs: Vec<HertzU64, MAX_ASIC_CNT>,
+    /// Hash frequency the chips' hash counting number is for, once version rolling has set it: at
+    /// least the one asked of each chip. The PLL may end 0.3 % over it, within the number's margin.
+    counting_freq: HertzU64,
     /// Nonces received from each chip since the last clear.
     chip_nonces: Vec<u32, MAX_ASIC_CNT>,
     /// Difficulty of the ticket mask the chips use.
@@ -1033,6 +1087,7 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
             version_rolling_mask: None,
             chip_nonce_space: 0,
             chip_freqs: Vec::new(),
+            counting_freq: HertzU64::Hz(0),
             chip_nonces: Vec::new(),
             ticket_difficulty: 1,
             #[cfg(feature = "nonce-check")]
@@ -1194,18 +1249,108 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
 
     /// ## Set the SHA Hashing Frequency
     ///
-    /// Will launch the sequence of frequencies ramp-up.
+    /// Will launch the sequence of frequencies ramp-up. No job is sent before its end: to change
+    /// the frequency of a chain that mines, use [`Chain::hash_freq_step`].
     pub async fn set_hash_freq(
         &mut self,
         freq: HertzU64,
     ) -> Result<(), U::Error, OB::Error, OR::Error> {
-        while let Some(step) = self.asic.set_hash_freq_next(freq) {
-            self.send(step).await?;
+        let mut ramp = HashFreqRamp::new(freq);
+        while let Some(step) = self.hash_freq_step(&mut ramp).await? {
+            self.delay.delay_ms(step.delay_ms).await;
         }
-        let freq = self.asic.hash_freq();
-        self.chip_freqs.iter_mut().for_each(|f| *f = freq);
         self.delay.delay_ms(100).await;
         Ok(())
+    }
+
+    /// ## Run the next step of a hash frequency change
+    ///
+    /// Sends one command and returns what must follow it, `None` once the change is over. With
+    /// version rolling enabled, the share of the nonces each core works on follows the frequency:
+    /// it gets shorter before the chips go faster, and longer once they are slower.
+    ///
+    /// ### Example
+    /// ```ignore
+    /// let mut ramp = HashFreqRamp::new(HertzU64::MHz(525));
+    /// while let Some(step) = chain.hash_freq_step(&mut ramp).await? {
+    ///     if step.new_job {
+    ///         chain.send_job(/* … */).await?;
+    ///     }
+    ///     // for `step.delay_ms`, the chain's other work: send the jobs, read the nonces
+    /// }
+    /// ```
+    pub async fn hash_freq_step(
+        &mut self,
+        ramp: &mut HashFreqRamp,
+    ) -> Result<Option<HashFreqStep>, U::Error, OB::Error, OR::Error> {
+        if ramp.stage == RampStage::Start {
+            let faster = ramp.target > self.counting_freq;
+            let written = faster && self.set_hash_counting(ramp.target).await?;
+            ramp.stage = RampStage::Counting;
+            if written {
+                return Ok(Some(HashFreqStep {
+                    delay_ms: 0,
+                    new_job: true,
+                }));
+            }
+        }
+        if ramp.stage != RampStage::End {
+            let mut step = self.asic.set_hash_freq_next(ramp.target);
+            if step.is_none() && ramp.stage == RampStage::Counting {
+                // the end of a change given up after its last write, not of this one
+                step = self.asic.set_hash_freq_next(ramp.target);
+            }
+            if let Some(step) = step {
+                self.uart.write_all(&step.cmd).await.map_err(Error::Io)?;
+                ramp.stage = RampStage::Moving;
+                let freq = self.asic.hash_freq();
+                self.chip_freqs.iter_mut().for_each(|f| *f = freq);
+                return Ok(Some(HashFreqStep {
+                    delay_ms: step.delay_ms,
+                    new_job: false,
+                }));
+            }
+            let freq = self.asic.hash_freq();
+            let slower = freq < self.counting_freq;
+            let written = slower && self.set_hash_counting(freq).await?;
+            ramp.stage = RampStage::End;
+            if written {
+                return Ok(Some(HashFreqStep {
+                    delay_ms: 0,
+                    new_job: false,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Writes the hash counting number of chips at `freq` to every asic, once version rolling has
+    /// set one. Returns whether it was written.
+    async fn set_hash_counting(
+        &mut self,
+        freq: HertzU64,
+    ) -> Result<bool, U::Error, OB::Error, OR::Error> {
+        let mut written = false;
+        if self.version_rolling_mask.is_some() {
+            while let Some(step) =
+                self.asic
+                    .set_hash_counting_next(freq, self.asic_cnt, self.asic_addr_interval)
+            {
+                self.send(step).await?;
+                written = true;
+            }
+            self.counting_freq = freq;
+        }
+        Ok(written)
+    }
+
+    /// Frequency of the fastest asic.
+    fn top_chip_freq(&self) -> HertzU64 {
+        self.chip_freqs
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or_else(|| self.asic.hash_freq())
     }
 
     /// ## Get the difficulty of a share from its nonce response
@@ -1247,6 +1392,10 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
     /// chip is at its target. The domains are the chips split into equal groups along the chain
     /// (see [`Chain::set_domain_cnt`]), so the current drawn by each domain changes little at a time.
     ///
+    /// With version rolling enabled, the share of the nonces each core works on follows the fastest
+    /// chip. When it gets shorter, a chain that mines may return some nonces twice until its next
+    /// job.
+    ///
     /// ### Errors
     ///
     /// - I/O error
@@ -1263,6 +1412,11 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
         }
         let domain_cnt = self.domain_cnt.clamp(1, cnt);
         let domain_asic_cnt = cnt.div_ceil(domain_cnt);
+        if let Some(&top) = targets[..cnt].iter().max() {
+            if top > self.counting_freq {
+                self.set_hash_counting(top).await?;
+            }
+        }
         loop {
             let mut moved = false;
             for domain in 0..domain_cnt {
@@ -1292,6 +1446,10 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
                 moved = true;
             }
             if !moved {
+                let top = self.top_chip_freq();
+                if top < self.counting_freq {
+                    self.set_hash_counting(top).await?;
+                }
                 return Ok(());
             }
             self.delay.delay_ms(pass_delay_ms).await;
@@ -1406,8 +1564,14 @@ impl<A: Asic, U: Read + ReadReady + Write + Baud, OB: OutputPin, OR: OutputPin, 
             {
                 self.send(step).await?;
             }
-            self.delay.delay_ms(100).await;
             self.version_rolling_mask = Some(mask);
+            self.counting_freq = self.asic.hash_freq();
+            let top = self.top_chip_freq();
+            if top > self.counting_freq {
+                // a chip was set faster than the chain
+                self.set_hash_counting(top).await?;
+            }
+            self.delay.delay_ms(100).await;
             // when hw version rolling is enabled, the small cores split version_space and not nonce_space anymore
             self.chip_nonce_space <<= self
                 .asic
@@ -1581,6 +1745,7 @@ mod tests {
             version_rolling_mask: None,
             chip_nonce_space: 0,
             chip_freqs: heapless::Vec::from_slice(&[HertzU64::MHz(50)]).unwrap(),
+            counting_freq: HertzU64::Hz(0),
             chip_nonces: heapless::Vec::from_slice(&[0]).unwrap(),
             ticket_difficulty: 1,
             #[cfg(feature = "nonce-check")]
@@ -1710,6 +1875,103 @@ mod tests {
                 (0x40, 0x08)
             ]
         );
+    }
+
+    /// The register and its value of each command written since the last call.
+    fn writes(chain: &mut MockChain) -> Vec<(u8, u32)> {
+        let sent = core::mem::take(&mut chain.uart.1);
+        sent.chunks(11)
+            .map(|c| (c[5], u32::from_be_bytes([c[6], c[7], c[8], c[9]])))
+            .collect()
+    }
+
+    /// The registers written by a change to `mhz`, the jobs it asks for as `None`.
+    async fn ramp(chain: &mut MockChain, mhz: u64) -> Vec<Option<u8>> {
+        let mut ramp = HashFreqRamp::new(HertzU64::MHz(mhz));
+        let mut steps = Vec::new();
+        while let Some(step) = chain.hash_freq_step(&mut ramp).await.unwrap() {
+            let written = writes(chain);
+            assert_eq!(written.len(), 1);
+            steps.push(Some(written[0].0));
+            if step.new_job {
+                steps.push(None);
+            }
+        }
+        assert_eq!(writes(chain), []);
+        steps
+    }
+
+    /// The hash counting number of a chain of four BM1366 at `mhz`.
+    fn counting(mhz: u64) -> (u8, u32) {
+        (0x10, (0.4 * f64::from(0x0C80_0000 / mhz as u32)) as u32)
+    }
+
+    #[tokio::test]
+    async fn the_counting_number_leads_a_faster_clock_and_follows_a_slower_one() {
+        let mut chain = chain_of(4, 64, 1);
+        // no number until version rolling sets one: the clock dividers, then the frequency
+        let first = ramp(&mut chain, 100).await;
+        assert_eq!(first[0], Some(0x70));
+        assert_eq!(first[1..], [Some(0x08); 8]);
+        chain.enable_version_rolling(0x1fff_e000).await.unwrap();
+        assert_eq!(writes(&mut chain), [counting(100), (0xA4, 0x9000_FFFF)]);
+        let up = ramp(&mut chain, 125).await;
+        assert_eq!(up[..3], [Some(0x10), None, Some(0x70)]);
+        assert_eq!(up[3..], [Some(0x08); 4]);
+        assert_eq!(chain.chip_hash_freqs(), &[HertzU64::MHz(125); 4]);
+        let down = ramp(&mut chain, 100).await;
+        assert_eq!(down[0], Some(0x70));
+        let (last, moves) = down[1..].split_last().unwrap();
+        assert!(moves.iter().all(|&reg| reg == Some(0x08)));
+        assert_eq!(*last, Some(0x10));
+        assert_eq!(chain.chip_hash_freqs(), &[HertzU64::MHz(100); 4]);
+        // where it is already
+        assert_eq!(ramp(&mut chain, 100).await, [Some(0x70), Some(0x08)]);
+    }
+
+    #[tokio::test]
+    async fn a_ramp_given_up_leaves_the_next_one_whole() {
+        let mut chain = chain_of(4, 64, 1);
+        chain.enable_version_rolling(0x1fff_e000).await.unwrap();
+        writes(&mut chain);
+        // to 56.25 MHz up to the last write, the end never asked for
+        let mut given_up = HashFreqRamp::new(HertzU64::kHz(56_250));
+        for reg in [0x10, 0x70, 0x08] {
+            assert!(chain.hash_freq_step(&mut given_up).await.unwrap().is_some());
+            assert_eq!(writes(&mut chain)[0].0, reg);
+        }
+        assert_eq!(chain.chip_hash_freqs(), &[HertzU64::kHz(56_250); 4]);
+        // down, so without a number first
+        let down = ramp(&mut chain, 50).await;
+        assert_eq!(down, [Some(0x70), Some(0x08), Some(0x10)]);
+        assert_eq!(chain.chip_hash_freqs(), &[HertzU64::MHz(50); 4]);
+    }
+
+    #[tokio::test]
+    async fn the_counting_number_is_for_the_fastest_chip() {
+        let mut chain = chain_of(2, 64, 1);
+        let step = HertzU64::MHz(25);
+        // a chip faster than the chain before version rolling
+        let targets = [HertzU64::MHz(75), HertzU64::MHz(50)];
+        chain.set_chip_hash_freqs(&targets, step, 0).await.unwrap();
+        writes(&mut chain);
+        chain.enable_version_rolling(0x1fff_e000).await.unwrap();
+        let written = writes(&mut chain);
+        assert_eq!(written[0], counting(50));
+        assert_eq!(written[2..], [counting(75)]);
+        // another one faster still, then all slower
+        let targets = [HertzU64::MHz(75), HertzU64::MHz(100)];
+        chain.set_chip_hash_freqs(&targets, step, 0).await.unwrap();
+        let written = writes(&mut chain);
+        assert_eq!(written[0], counting(100));
+        assert!(written[1..].iter().all(|&(reg, _)| reg == 0x08));
+        let targets = [HertzU64::MHz(50); 2];
+        chain.set_chip_hash_freqs(&targets, step, 0).await.unwrap();
+        let written = writes(&mut chain);
+        assert_eq!(written.last(), Some(&counting(50)));
+        assert!(written[..written.len() - 1]
+            .iter()
+            .all(|&(reg, _)| reg == 0x08));
     }
 
     #[tokio::test]

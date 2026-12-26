@@ -38,6 +38,7 @@ pub enum SequenceStep {
     ChipHashFreq(usize),
     SupplyVoltage(usize),
     I2cEnable(usize),
+    HashCounting(usize),
 }
 
 /// One step of a sensor reading sequence.
@@ -136,6 +137,19 @@ pub trait Asic {
         chain_asic_num: usize,
         asic_addr_interval: usize,
     ) -> Option<CmdDelay>;
+    /// Set how long the cores work on their share of the nonces, the hash counting number, for
+    /// chips at `hash_freq`, with the chain's chip count and their address interval. Chips faster
+    /// than their number is for go on into the share of the other chips, which then return the
+    /// same nonces: write it before the frequency goes up. A core already past its new number
+    /// goes on until its next job. `None` at once when the chip has no such number.
+    fn set_hash_counting_next(
+        &mut self,
+        _hash_freq: HertzU64,
+        _chain_asic_num: usize,
+        _asic_addr_interval: usize,
+    ) -> Option<CmdDelay> {
+        None
+    }
     /// Register of the chip's hash counter: the total of its hash-domain counters, one count per
     /// 2^32 hashes (a nonce at difficulty 1), wrapping around. `None` when the chip has none.
     fn hash_counter_reg(&self) -> Option<u8> {

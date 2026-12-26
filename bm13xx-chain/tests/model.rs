@@ -8,7 +8,7 @@ use std::rc::Rc;
 use bm13xx_asic::core_register::ProcessMonitorSelect;
 use bm13xx_asic::Asic;
 use bm13xx_chain::pattern::{KnownNonce, KnownNonceReport, BITCOIN_BLOCKS_0_TO_2};
-use bm13xx_chain::{Baud, Chain};
+use bm13xx_chain::{Baud, Chain, HashFreqRamp};
 use bm13xx_model::{Chain as Chips, JobFormat, Model};
 use bm13xx_protocol::response::{JobVersionResponse, ResponseType};
 use embedded_hal::digital::OutputPin;
@@ -484,6 +484,78 @@ async fn check_core_reads<A: Asic, M: Model>(
     }
     assert!(chain.enable_core_reads(false).await.unwrap());
     total
+}
+
+/// The nonces a core of each chip goes through in a sweep at `mhz`, or else at its frequency.
+fn sweeps<M: Model>(board: &Board<M>, count: usize, mhz: Option<u64>) -> Vec<u64> {
+    let chips = board.chips.borrow();
+    (0..count)
+        .map(|index| {
+            let ns = chips.model().sweep_ns(chips.chip(index).unwrap()).unwrap();
+            let hz = mhz.map_or_else(|| chips.core_frequency_hz(index, 0), |mhz| mhz * 1_000_000);
+            ns * hz / 1_000_000_000
+        })
+        .collect()
+}
+
+/// A chain that mines goes from 200 to 500 MHz and back between its jobs: no core ever goes
+/// beyond its chip's `share` of its nonces.
+async fn check_ramps_while_mining<A: Asic, M: Model>(asic: A, model: M, share: u64) {
+    let setup = Setup {
+        bauds: &[1_000_000],
+        mhz: 200,
+        split: true,
+    };
+    let (mut chain, board) = bring_up(asic, model, 4, setup).await;
+    let fits = |board: &Board<M>| sweeps(board, 4, None).iter().all(|&sweep| sweep <= share);
+    assert!(fits(&board));
+    // the number of 200 MHz would not do at 500
+    assert!(sweeps(&board, 4, Some(500)).iter().all(|&n| n > share));
+    for (mhz, new_jobs) in [(500, 1), (200, 0)] {
+        let mut ramp = HashFreqRamp::new(HertzU64::MHz(mhz));
+        let mut jobs = 0;
+        while let Some(step) = chain.hash_freq_step(&mut ramp).await.unwrap() {
+            assert!(fits(&board), "{:?}", sweeps(&board, 4, None));
+            if step.new_job {
+                jobs += 1;
+                mine(&mut chain, &board, 20).await;
+            }
+            board.run(u64::from(step.delay_ms) * 1_000_000);
+        }
+        assert_eq!(jobs, new_jobs);
+        assert!(!mine(&mut chain, &board, 40).await.is_empty());
+        // and the shares are swept as far as after a bring-up at that frequency
+        assert!(sweeps(&board, 4, None).iter().all(|&n| n > share * 3 / 4));
+    }
+    // in one go too
+    chain.set_hash_freq(HertzU64::MHz(500)).await.unwrap();
+    assert!(fits(&board));
+    board.assert_clean();
+}
+
+#[tokio::test]
+async fn bm1362_ramps_while_mining() {
+    check_ramps_while_mining(bm1362::BM1362::default(), bm1362::model::Bm1362, 1 << 23).await;
+}
+
+#[tokio::test]
+async fn bm1366_ramps_while_mining() {
+    check_ramps_while_mining(bm1366::BM1366::default(), bm1366::model::Bm1366, 1 << 23).await;
+}
+
+#[tokio::test]
+async fn bm1368_ramps_while_mining() {
+    check_ramps_while_mining(bm1368::BM1368::default(), bm1368::model::Bm1368, 1 << 23).await;
+}
+
+#[tokio::test]
+async fn bm1370_ramps_while_mining() {
+    check_ramps_while_mining(bm1370::BM1370::default(), bm1370::model::Bm1370, 1 << 23).await;
+}
+
+#[tokio::test]
+async fn bm1372_ramps_while_mining() {
+    check_ramps_while_mining(bm1372::BM1372::default(), bm1372::model::Bm1372, 1 << 20).await;
 }
 
 #[tokio::test]

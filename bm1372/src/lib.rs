@@ -173,14 +173,30 @@ impl BM1372 {
     /// assert_eq!(bm1372.hash_counting_number(0x20), 22736);
     /// ```
     pub fn hash_counting_number(&self, asic_addr_interval: usize) -> u32 {
+        Self::hash_counting_number_at(self.hash_freq(), asic_addr_interval)
+    }
+
+    /// The hash counting number at `hash_freq`.
+    fn hash_counting_number_at(hash_freq: HertzU64, asic_addr_interval: usize) -> u32 {
         let addr_interval = asic_addr_interval.clamp(1, BM1372_MAX_ADDR_INTERVAL);
         bm13xx_asic::hash_counting::hash_counting_number(
             ((2 * addr_interval) as u64) << 24,
             BM1372_CORE_CNT,
-            self.hash_freq(),
+            hash_freq,
             100,
         ) * 85
             / 100
+    }
+
+    /// The write of the hash counting number `hcn` to every chip.
+    fn hash_counting_step(&mut self, hcn: u32) -> CmdDelay {
+        self.registers
+            .insert(HashCountingNumber::ADDR, hcn)
+            .unwrap();
+        CmdDelay {
+            cmd: Command::write_reg(HashCountingNumber::ADDR, hcn, Destination::All),
+            delay_ms: 1,
+        }
     }
 }
 
@@ -999,6 +1015,39 @@ impl Asic for BM1372 {
         }
     }
 
+    /// ## Set the hash counting number of chips at `hash_freq`
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1372::BM1372;
+    /// use bm13xx_asic::{register::HashCountingNumber, Asic};
+    /// use fugit::HertzU64;
+    ///
+    /// let mut bm1372 = BM1372::default(); // at its reset frequency
+    /// let step = bm1372.set_hash_counting_next(HertzU64::MHz(490), 2, 16).unwrap();
+    /// assert_eq!(step.cmd[5..10], [HashCountingNumber::ADDR, 0x00, 0x00, 0x58, 0xd0]);
+    /// assert_eq!(bm1372.set_hash_counting_next(HertzU64::MHz(490), 2, 16), None);
+    /// ```
+    fn set_hash_counting_next(
+        &mut self,
+        hash_freq: HertzU64,
+        _chain_asic_num: usize,
+        asic_addr_interval: usize,
+    ) -> Option<CmdDelay> {
+        match self.seq_step {
+            SequenceStep::HashCounting(_) => {
+                self.seq_step = SequenceStep::None;
+                None
+            }
+            _ => {
+                // authorize a HashCounting sequence start whatever the current step was
+                self.seq_step = SequenceStep::HashCounting(0);
+                let hcn = Self::hash_counting_number_at(hash_freq, asic_addr_interval);
+                Some(self.hash_counting_step(hcn))
+            }
+        }
+    }
+
     /// ## Send Enable Version Rolling command list
     ///
     /// The Hash Counting Number is [`BM1372::hash_counting_number()`] at the current hash frequency, so
@@ -1051,13 +1100,7 @@ impl Asic for BM1372 {
                 // authorize a VersionRolling sequence start whatever the current step was
                 self.seq_step = SequenceStep::VersionRolling(0);
                 let hcn = self.hash_counting_number(asic_addr_interval);
-                self.registers
-                    .insert(HashCountingNumber::ADDR, hcn)
-                    .unwrap();
-                Some(CmdDelay {
-                    cmd: Command::write_reg(HashCountingNumber::ADDR, hcn, Destination::All),
-                    delay_ms: 1,
-                })
+                Some(self.hash_counting_step(hcn))
             }
         }
     }

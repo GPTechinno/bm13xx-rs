@@ -78,6 +78,27 @@ pub struct BM1366 {
 }
 
 impl BM1366 {
+    /// 80 % of a core's half nonce range time at `hash_freq`, for chips `asic_addr_interval` apart.
+    fn hash_counting_number(hash_freq: HertzU64, asic_addr_interval: usize) -> u32 {
+        bm13xx_asic::hash_counting::hash_counting_number(
+            (asic_addr_interval as u64) << 24,
+            BM1366_CORE_CNT,
+            hash_freq,
+            80,
+        )
+    }
+
+    /// The write of the hash counting number `hcn` to every chip.
+    fn hash_counting_step(&mut self, hcn: u32) -> CmdDelay {
+        self.registers
+            .insert(HashCountingNumber::ADDR, hcn)
+            .unwrap();
+        CmdDelay {
+            cmd: Command::write_reg(HashCountingNumber::ADDR, hcn, Destination::All),
+            delay_ms: 1,
+        }
+    }
+
     pub fn new_with_clk(clk: HertzU64) -> Self {
         BM1366 {
             input_clock_freq: clk,
@@ -1450,6 +1471,39 @@ impl Asic for BM1366 {
         None // TODO if needed
     }
 
+    /// ## Set the hash counting number of chips at `hash_freq`
+    ///
+    /// ### Example
+    /// ```
+    /// use bm1366::BM1366;
+    /// use bm13xx_asic::{register::HashCountingNumber, Asic};
+    /// use fugit::HertzU64;
+    ///
+    /// let mut bm1366 = BM1366::default(); // at its reset frequency
+    /// let step = bm1366.set_hash_counting_next(HertzU64::MHz(485), 110, 2).unwrap();
+    /// assert_eq!(step.cmd[5..10], [HashCountingNumber::ADDR, 0x00, 0x00, 0x15, 0x1c]);
+    /// assert_eq!(bm1366.set_hash_counting_next(HertzU64::MHz(485), 110, 2), None);
+    /// ```
+    fn set_hash_counting_next(
+        &mut self,
+        hash_freq: HertzU64,
+        _chain_asic_num: usize,
+        asic_addr_interval: usize,
+    ) -> Option<CmdDelay> {
+        match self.seq_step {
+            SequenceStep::HashCounting(_) => {
+                self.seq_step = SequenceStep::None;
+                None
+            }
+            _ => {
+                // authorize a HashCounting sequence start whatever the current step was
+                self.seq_step = SequenceStep::HashCounting(0);
+                let hcn = Self::hash_counting_number(hash_freq, asic_addr_interval);
+                Some(self.hash_counting_step(hcn))
+            }
+        }
+    }
+
     /// ## Send Enable Version Rolling command list
     ///
     /// The Hash Counting Number is 80 % of a core's half nonce range time, with the chips
@@ -1505,19 +1559,8 @@ impl Asic for BM1366 {
             _ => {
                 // authorize a VersionRolling sequence start whatever the current step was
                 self.seq_step = SequenceStep::VersionRolling(0);
-                let hcn = bm13xx_asic::hash_counting::hash_counting_number(
-                    (asic_addr_interval as u64) << 24,
-                    BM1366_CORE_CNT,
-                    self.hash_freq(),
-                    80,
-                );
-                self.registers
-                    .insert(HashCountingNumber::ADDR, hcn)
-                    .unwrap();
-                Some(CmdDelay {
-                    cmd: Command::write_reg(HashCountingNumber::ADDR, hcn, Destination::All),
-                    delay_ms: 1,
-                })
+                let hcn = Self::hash_counting_number(self.hash_freq(), asic_addr_interval);
+                Some(self.hash_counting_step(hcn))
             }
         }
     }
