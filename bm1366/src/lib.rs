@@ -336,9 +336,10 @@ impl Asic for BM1366 {
 
     /// ## Get a core's hash clock from its `HASH_CLOCK_COUNTER`
     ///
-    /// Once the chip is initialised, its high byte counts the hash clock cycles in 8 periods of the
-    /// input clock. From the reset until the init it counts them in 4 periods, as on the BM1368
-    /// and BM1370 (it reads `0x0808` at the 50 MHz reset frequency), so this holds after the init.
+    /// Its high byte counts the hash clock cycles in
+    /// [`FastUARTConfigurationV2::core_count_periods`] periods of the input clock: 4 at reset, as
+    /// on the BM1368 and BM1370, 8 once [`set_baudrate_next()`](Asic::set_baudrate_next) has set a
+    /// baudrate. Take the frequency from the instance that changed the chips' baudrate.
     ///
     /// ### Example
     /// ```
@@ -346,11 +347,17 @@ impl Asic for BM1366 {
     /// use bm13xx_asic::Asic;
     /// use fugit::HertzU64;
     ///
-    /// assert_eq!(BM1366::default().core_hash_clock_freq(0xA8AB), Some(HertzU64::MHz(525)));
+    /// let mut bm1366 = BM1366::default();
+    /// assert_eq!(bm1366.core_hash_clock_freq(0x0808), Some(HertzU64::MHz(50)));
+    /// while bm1366.set_baudrate_next(1_000_000, 1, 1, 256).is_some() {}
+    /// assert_eq!(bm1366.core_hash_clock_freq(0xA8AB), Some(HertzU64::MHz(525)));
     /// ```
     fn core_hash_clock_freq(&self, count: u16) -> Option<HertzU64> {
+        let fast_uart_cfg =
+            FastUARTConfigurationV2(*self.registers.get(&FastUARTConfigurationV2::ADDR).unwrap());
         Some(HertzU64::Hz(
-            self.input_clock_freq().to_Hz() * u64::from(count >> 8) / 8,
+            self.input_clock_freq().to_Hz() * u64::from(count >> 8)
+                / u64::from(fast_uart_cfg.core_count_periods()),
         ))
     }
 

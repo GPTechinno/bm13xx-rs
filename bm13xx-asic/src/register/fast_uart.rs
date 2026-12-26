@@ -124,6 +124,7 @@ impl FastUARTConfigurationV2 {
     // const B29_OFFSET: u8 = 30;
     // const B28_OFFSET: u8 = 29;
     const B28_OFFSET: u8 = 28;
+    const DSCLK_SEL_OFFSET: u8 = 27;
     const BCK_SEL_OFFSET: u8 = 26;
     const B24_OFFSET: u8 = 24;
     const PLL1_DIV4_OFFSET: u8 = 20;
@@ -135,6 +136,7 @@ impl FastUARTConfigurationV2 {
     // const B30_MASK: u32 = 0b1;
     // const B29_MASK: u32 = 0b1;
     const B28_MASK: u32 = 0b1;
+    const DSCLK_SEL_MASK: u32 = 0b11;
     const BCK_SEL_MASK: u32 = 0b1; /* should be 0b11 but only 1 values are known for now */
     const B24_MASK: u32 = 0b1;
     const PLL1_DIV4_MASK: u32 = 0b1111;
@@ -168,9 +170,57 @@ impl FastUARTConfigurationV2 {
         self
     }
 
+    /// ## Handle the `DSCLK_SEL` field.
+    ///
+    /// Bits 28:27.
+    ///
+    /// ### Example
+    ///
+    /// ```
+    /// use bm13xx_asic::register::FastUARTConfigurationV2;
+    ///
+    /// let mut fast_uart_cfg = FastUARTConfigurationV2(0x0130_1A00); // BM1366 default value
+    /// assert_eq!(fast_uart_cfg.dsclk_sel(), 0);
+    /// assert_eq!(fast_uart_cfg.set_dsclk_sel(2), &FastUARTConfigurationV2(0x1130_1A00));
+    /// assert_eq!(fast_uart_cfg.set_dsclk_sel(3).dsclk_sel(), 3); // max value
+    /// assert_eq!(fast_uart_cfg.set_dsclk_sel(4).dsclk_sel(), 0); // out of bound value
+    /// ```
+    pub const fn dsclk_sel(&self) -> u8 {
+        ((self.0 >> Self::DSCLK_SEL_OFFSET) & Self::DSCLK_SEL_MASK) as u8
+    }
+    pub fn set_dsclk_sel(&mut self, dsclk_sel: u8) -> &mut Self {
+        self.0 &= !(Self::DSCLK_SEL_MASK << Self::DSCLK_SEL_OFFSET);
+        self.0 |= ((dsclk_sel as u32) & Self::DSCLK_SEL_MASK) << Self::DSCLK_SEL_OFFSET;
+        self
+    }
+
+    /// ## Get how long the cores count their clock and their process monitors
+    ///
+    /// In periods of the chip's input clock, set by `DSCLK_SEL`: 4 with 0 or 1, 8 with 2, 16 with
+    /// 3.
+    ///
+    /// ### Example
+    ///
+    /// ```
+    /// use bm13xx_asic::register::FastUARTConfigurationV2;
+    ///
+    /// let mut fast_uart_cfg = FastUARTConfigurationV2(0x0130_1A00); // BM1366 default value
+    /// assert_eq!(fast_uart_cfg.core_count_periods(), 4);
+    /// assert_eq!(fast_uart_cfg.set_dsclk_sel(1).core_count_periods(), 4);
+    /// assert_eq!(fast_uart_cfg.set_dsclk_sel(2).core_count_periods(), 8);
+    /// assert_eq!(fast_uart_cfg.set_dsclk_sel(3).core_count_periods(), 16);
+    /// ```
+    pub const fn core_count_periods(&self) -> u8 {
+        match self.dsclk_sel() {
+            0 | 1 => 4,
+            2 => 8,
+            _ => 16,
+        }
+    }
+
     /// ## Handle the B28 field.
     ///
-    /// Get and set the B28 state.
+    /// Get and set the B28 state, the high bit of [`dsclk_sel()`](Self::dsclk_sel).
     ///
     /// ### Example
     ///

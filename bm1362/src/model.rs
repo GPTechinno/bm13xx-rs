@@ -21,7 +21,7 @@
 //! - The top process monitor counts nothing, and the chip answers whatever its response time out.
 //! - A write of any value clears a counter.
 //! - The clock monitor measures the crystal once it is written.
-//! - The process monitors of every core read the same values, whatever the UART's settings.
+//! - The process monitors of every core read the same values.
 //! - Every core hashes once it is out of its soft reset, whatever its core enable register holds.
 //! - A core in its soft reset takes the writes of its registers.
 //! - A sweep lasts 67 pairs of crystal periods more than the hash counting number.
@@ -51,9 +51,6 @@ const IDENT: u32 = 0x03;
 /// Bits 31:28 of `MISC_CONTROL` that take the cores out of their soft reset.
 const CORES_RELEASED: u32 = 0xB;
 const UART_ON_PLL1: u32 = 1 << 26;
-/// The bit of `FAST_UART` that has the cores count their hash clock over 8 periods of the crystal
-/// in place of 4.
-const LONG_CORE_COUNT: u32 = 1 << 28;
 const VERSION_ROLLING_EN: u32 = 1 << 31;
 /// `CORE_REGISTER_CONTROL` holds a read the cores have answered.
 const CORE_READ_DONE: u32 = 1 << 14;
@@ -88,8 +85,18 @@ mod core_reg {
 
 /// The start bit of a core's process monitors, which reads 0.
 const PROCESS_MONITOR_START: u16 = 1 << 2;
-/// What the four process monitors of a core read.
+/// What the four process monitors of a core count in 4 periods of the crystal.
 const PROCESS_MONITORS: [u16; 4] = [0x0077, 0x00D1, 0x00CF, 0x0030];
+
+/// The periods of the crystal the cores count their hash clock and their process monitors over,
+/// set by bits 28:27 of `FAST_UART`.
+fn core_count_periods(chip: &Chip) -> u64 {
+    match chip.register(FAST_UART) >> 27 & 0b11 {
+        0 | 1 => 4,
+        2 => 8,
+        _ => 16,
+    }
+}
 
 const RESET_REGISTERS: [(u8, u32); 19] = [
     (0x08, 0xC054_0165),
@@ -270,13 +277,9 @@ impl Model for Bm1362 {
             core_reg::HASH_CLOCK_COUNTER
                 if chip.core_register(core, core_reg::HASH_CLOCK_CTRL) & 1 != 0 =>
             {
-                // the cycles of the hash clock in 4 or 8 periods of the crystal, in each byte
-                let periods = if chip.register(FAST_UART) & LONG_CORE_COUNT != 0 {
-                    8
-                } else {
-                    4
-                };
-                let cycles = pll::output_hz(chip.register(PLL0)) * periods / pll::CRYSTAL_HZ;
+                // the cycles of the hash clock, in each byte
+                let cycles = pll::output_hz(chip.register(PLL0)) * core_count_periods(chip)
+                    / pll::CRYSTAL_HZ;
                 let cycles = cycles.min(0xFF) as u16;
                 cycles << 8 | cycles
             }
@@ -286,7 +289,7 @@ impl Model for Bm1362 {
             core_reg::PROCESS_MONITOR => {
                 let control = chip.core_register(core, core_reg::PROCESS_MONITOR_CTRL);
                 if control & PROCESS_MONITOR_START != 0 {
-                    PROCESS_MONITORS[usize::from(control & 3)]
+                    PROCESS_MONITORS[usize::from(control & 3)] * core_count_periods(chip) as u16 / 4
                 } else {
                     stored
                 }
@@ -516,8 +519,25 @@ mod tests {
         assert_eq!(chain.core_frequency_hz(0, 0), 100_000_000);
         assert_eq!(chain.read_core_register(0, 0, 4), Some(0x1010));
         assert_eq!(chain.read_register(0, 0x6C), Some(0x0001_0400));
-        chain.write_register(0, 0x28, 0x1130_0200);
-        assert_eq!(chain.read_core_register(0, 0, 4), Some(0x2020));
+    }
+
+    #[test]
+    fn the_cores_count_over_the_time_of_the_uart_setting() {
+        let mut chain = chain(1);
+        // 100 MHz
+        chain.write_register(0, 0x08, 0x40A8_0262);
+        chain.write_register(0, 0x3C, 0x8000_8301);
+        chain.write_register(0, 0x3C, 0x8000_8F04);
+        for (fast_uart, clock, monitor) in [
+            (0x0130_1A00, 0x1010, 119),
+            (0x0930_1A00, 0x1010, 119),
+            (0x1130_1A00, 0x2020, 238),
+            (0x1930_1A00, 0x4040, 476),
+        ] {
+            chain.write_register(0, 0x28, fast_uart);
+            assert_eq!(chain.read_core_register(0, 0, 4), Some(clock));
+            assert_eq!(chain.read_core_register(0, 0, 16), Some(monitor));
+        }
     }
 
     #[test]

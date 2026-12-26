@@ -332,10 +332,10 @@ impl Asic for BM1362 {
 
     /// ## Get a core's hash clock from its `HASH_CLOCK_COUNTER`
     ///
-    /// Its high byte counts the hash clock cycles in 4 periods of the input clock, or in 8 while
-    /// bit 28 of [`FastUARTConfigurationV2`] is set, which
-    /// [`set_baudrate_next()`](Asic::set_baudrate_next) does up to 3.125 Mbaud: take the
-    /// frequency from the instance that changed the chips' baudrate.
+    /// Its high byte counts the hash clock cycles in
+    /// [`FastUARTConfigurationV2::core_count_periods`] periods of the input clock: 4 at reset, 8
+    /// once [`set_baudrate_next()`](Asic::set_baudrate_next) has set a baudrate up to 3.125 Mbaud.
+    /// Take the frequency from the instance that changed the chips' baudrate.
     ///
     /// ### Example
     /// ```
@@ -352,9 +352,9 @@ impl Asic for BM1362 {
     fn core_hash_clock_freq(&self, count: u16) -> Option<HertzU64> {
         let fast_uart_cfg =
             FastUARTConfigurationV2(*self.registers.get(&FastUARTConfigurationV2::ADDR).unwrap());
-        let periods = if fast_uart_cfg.is_b28() { 8 } else { 4 };
         Some(HertzU64::Hz(
-            self.input_clock_freq().to_Hz() * u64::from(count >> 8) / periods,
+            self.input_clock_freq().to_Hz() * u64::from(count >> 8)
+                / u64::from(fast_uart_cfg.core_count_periods()),
         ))
     }
 

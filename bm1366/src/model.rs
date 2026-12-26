@@ -18,8 +18,8 @@
 //!
 //! # What the model assumes
 //!
-//! - The hash clock counter of a core counts over 8 periods of the crystal, and the crystal
-//!   itself until PLL0 is written.
+//! - Bits 28:27 of the fast UART configuration alone set how long the cores count their hash clock
+//!   and their process monitors: 4, 4, 8 and 16 periods of the crystal.
 //! - The process monitors of every core read the same values.
 //! - A sweep lasts 67 pairs of crystal periods more than the hash counting number.
 //! - Clocked from PLL1, the serial port divides the VCO of PLL1 by bits 25:20 of the fast UART
@@ -50,8 +50,6 @@ const PCE_EN: u32 = 1 << 8;
 const CORE_READ_RETURNS: u32 = 0x0F0F_0000;
 const UART_ON_PLL1: u32 = 1 << 26;
 const VERSION_ROLLING_EN: u32 = 1 << 31;
-/// What PLL0 holds from a reset until it is written.
-const PLL0_AT_RESET: u32 = 0xC054_0165;
 /// What a sweep lasts beyond the hash counting number, in pairs of crystal periods of 40 ns.
 const SWEEP_OVERHEAD: u64 = 67;
 
@@ -69,11 +67,21 @@ mod core_reg {
 
 /// The core enable value that keeps a core on.
 const CORE_ON: u16 = 0xAA;
-/// What the four process monitors of a core read.
+/// What the four process monitors of a core count in 8 periods of the crystal.
 const PROCESS_MONITORS: [u16; 4] = [0x0180, 0x01A0, 0x01A8, 0x0090];
 
+/// The periods of the crystal the cores count their hash clock and their process monitors over,
+/// set by bits 28:27 of `FAST_UART`.
+fn core_count_periods(chip: &Chip) -> u64 {
+    match chip.register(FAST_UART) >> 27 & 0b11 {
+        0 | 1 => 4,
+        2 => 8,
+        _ => 16,
+    }
+}
+
 const RESET_REGISTERS: [(u8, u32); 20] = [
-    (0x08, PLL0_AT_RESET),
+    (0x08, 0xC054_0165),
     (0x18, 0x0000_C100),
     (0x20, 0x0000_0003),
     (0x24, 0x0010_0000),
@@ -211,12 +219,10 @@ impl Model for Bm1366 {
             core_reg::HASH_CLOCK_COUNTER
                 if chip.core_register(core, core_reg::HASH_CLOCK_CTRL) & 1 != 0 =>
             {
-                // the cycles of the hash clock in 8 periods of the crystal, in each byte
-                let cycles = if chip.register(PLL0) == PLL0_AT_RESET {
-                    8
-                } else {
-                    (pll::output_hz(chip.register(PLL0)) * 8 / pll::CRYSTAL_HZ).min(0xFF) as u16
-                };
+                // the cycles of the hash clock, in each byte
+                let cycles = pll::output_hz(chip.register(PLL0)) * core_count_periods(chip)
+                    / pll::CRYSTAL_HZ;
+                let cycles = cycles.min(0xFF) as u16;
                 cycles << 8 | cycles
             }
             core_reg::JOB_VALID_CNT => chip.jobs().min(0xFF) as u16,
@@ -224,7 +230,7 @@ impl Model for Bm1366 {
             core_reg::PROCESS_MONITOR => {
                 let control = chip.core_register(core, core_reg::PROCESS_MONITOR_CTRL);
                 if control & 0x04 != 0 {
-                    PROCESS_MONITORS[usize::from(control & 3)]
+                    PROCESS_MONITORS[usize::from(control & 3)] * core_count_periods(chip) as u16 / 8
                 } else {
                     stored
                 }
@@ -373,7 +379,13 @@ mod tests {
         // 25 MHz x 0x70 / 2 / (4 x 1) = 350 MHz
         chain.write_register(0, 0x08, 0x4070_0230);
         assert_eq!(chain.core_frequency_hz(0, 0), 350_000_000);
+        assert_eq!(chain.read_core_register(0, 0, 4), Some(0x3838));
+        chain.write_register(0, 0x3C, 0x8000_8F04);
+        assert_eq!(chain.read_core_register(0, 0, 16), Some(0x00C0));
+        // over twice the time once the driver has set a baud rate
+        chain.write_register(0, 0x28, 0x1130_0200);
         assert_eq!(chain.read_core_register(0, 0, 4), Some(0x7070));
+        assert_eq!(chain.read_core_register(0, 0, 16), Some(0x0180));
         // a core's clock delay loses bits 1 and 2, and it has no register 11
         chain.write_register(0, 0x3C, 0x0000_80FF);
         chain.write_register(0, 0x3C, 0x0000_8B02);
